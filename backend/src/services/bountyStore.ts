@@ -316,9 +316,58 @@ function nowInSeconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 
+/**
+ * A crash between the temp-file write and the rename leaves a unique sibling
+ * temp file (`.bounties.json.tmp-<pid>-<timestamp>`) behind; the failed write
+ * path can no longer clean it up because the process is gone. When the store is
+ * next opened, stale temp files older than this threshold are removed so they
+ * cannot accumulate next to the durable store files. Temp files younger than
+ * the threshold are left alone: another live process may be mid-write.
+ */
+const STALE_TEMP_FILE_MAX_AGE_MS = 5 * 60 * 1000;
+
+const sweptTempTargets = new Set<string>();
+
+function cleanupStaleTempFiles(targetPath: string): void {
+  const dir = path.dirname(targetPath);
+  const prefix = `.${path.basename(targetPath)}.tmp-`;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+
+  for (const entry of entries) {
+    if (!entry.startsWith(prefix)) {
+      continue;
+    }
+    const candidate = path.join(dir, entry);
+    try {
+      const stats = fs.statSync(candidate);
+      if (!stats.isFile() || Date.now() - stats.mtimeMs < STALE_TEMP_FILE_MAX_AGE_MS) {
+        continue;
+      }
+      fs.rmSync(candidate, { force: true });
+      logStructured('warn', 'bounty_store_stale_temp_file_removed', { tempFile: entry });
+    } catch {
+      // Best-effort cleanup: a stranded temp file never blocks store reads.
+    }
+  }
+}
+
+function sweepStaleTempFilesOnce(targetPath: string): void {
+  if (sweptTempTargets.has(targetPath)) {
+    return;
+  }
+  sweptTempTargets.add(targetPath);
+  cleanupStaleTempFiles(targetPath);
+}
+
 function ensureStore(): void {
   const storePath = getStorePath();
   fs.mkdirSync(path.dirname(storePath), { recursive: true });
+  sweepStaleTempFilesOnce(storePath);
   ensureAuditStore();
 
   if (!fs.existsSync(storePath)) {
@@ -335,6 +384,7 @@ function ensureStore(): void {
 function ensureAuditStore(): void {
   const storePath = getAuditStorePath();
   fs.mkdirSync(path.dirname(storePath), { recursive: true });
+  sweepStaleTempFilesOnce(storePath);
 
   if (!fs.existsSync(storePath)) {
     fs.writeFileSync(storePath, JSON.stringify([], null, 2));
@@ -357,14 +407,55 @@ function readStore(): BountyRecord[] {
   }
 }
 
+/**
+ * Best-effort directory flush after a successful rename. Directory entries are
+ * journaled separately from file contents, so without this the rename that
+ * publishes a new durable version can itself be lost to a power failure.
+ */
+function fsyncDirectory(dir: string): void {
+  let dirFd: number | undefined;
+  try {
+    dirFd = fs.openSync(dir, 'r');
+    fs.fsyncSync(dirFd);
+  } catch (err) {
+    logStructured('warn', 'bounty_store_dir_fsync_failed', {
+      dir,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    if (dirFd !== undefined) {
+      try {
+        fs.closeSync(dirFd);
+      } catch {
+        // Best-effort close
+      }
+    }
+  }
+}
+
 function atomicWriteJson(targetPath: string, data: unknown): void {
   const dir = path.dirname(targetPath);
   const base = path.basename(targetPath);
   const tempPath = path.join(dir, `.${base}.tmp-${process.pid}-${Date.now()}`);
+  let tempFd: number | undefined;
   try {
     fs.writeFileSync(tempPath, JSON.stringify(data, null, 2));
+    // Flush the payload before the swap so a crash or power loss after the
+    // rename can never expose a target file whose contents never reached disk.
+    tempFd = fs.openSync(tempPath, 'r+');
+    fs.fsyncSync(tempFd);
+    fs.closeSync(tempFd);
+    tempFd = undefined;
     fs.renameSync(tempPath, targetPath);
+    fsyncDirectory(dir);
   } catch (err) {
+    if (tempFd !== undefined) {
+      try {
+        fs.closeSync(tempFd);
+      } catch {
+        // Best-effort close
+      }
+    }
     try {
       if (fs.existsSync(tempPath)) {
         fs.unlinkSync(tempPath);
