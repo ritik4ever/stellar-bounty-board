@@ -56,3 +56,35 @@ Consumers can reconstruct a committed escrow initialization **once** by:
 cd contracts
 cargo test --test escrow_initialize_events --test escrow_initialize
 ```
+
+## Arbiter immutability and role-based rejection (SBB-2026-403)
+
+`initialize` persists the arbiter address exactly once. Any subsequent call
+panics with `"already initialized"` and rolls back atomically, leaving the
+original arbiter identity, fee routing, and contract state intact.
+
+The tests in `tests/escrow_initialize.rs` cover this in three ways:
+
+1. **`maintainer_contributor_and_arbiter_roles_cannot_reinitialize`** — each
+   named bounty-lifecycle role (maintainer, contributor, arbiter) is used as the
+   caller on a second `initialize` call. Each attempt is rejected atomically;
+   zero events are emitted and the genesis arbiter remains unchanged.
+
+2. **`arbiter_role_retains_exclusive_governance_after_all_role_reinit_attempts`**
+   — all three role rejections are applied in sequence to the same contract
+   instance, confirming no accumulated side-effect grants any role governance
+   that only the genesis arbiter should hold.
+
+3. **`roles_cannot_redirect_funds_via_reinitialize`** — connects arbiter
+   immutability directly to fund-redirection: each role attempts to install a
+   hijack arbiter via re-init, then that hijack arbiter is explicitly denied
+   the ability to pause the contract (which controls payout gating). No tokens
+   move throughout.
+
+### Event-log semantics note
+
+Soroban's `events().all()` returns only the most recent contract invocation's
+events, not a cumulative log. Event-count assertions in these tests are placed
+immediately after the invocation they verify — before any subsequent contract
+call resets the log. The `has_escrow_funding_event` helper takes a `contract_id`
+parameter so it can be called in any order.
