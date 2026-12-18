@@ -405,6 +405,9 @@ registry.registerPath({
   description:
     "Transitions a `reserved` bounty to `submitted` by attaching a submission URL. " +
     "The `contributor` field must exactly match the address that reserved the bounty. " +
+    "The submission URL must be an exact GitHub PR URL and belong to the bounty repository; " +
+    "malformed or mismatched URLs do not change bounty state. Reusing an `Idempotency-Key` " +
+    "replays the original successful submit response, while reusing it with a different body returns 422. " +
     "Rate-limited to **5 requests per IP per minute**.",
   request: {
     params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),

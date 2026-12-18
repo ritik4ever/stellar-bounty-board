@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getCache } from "../services/cache";
 import { logStructured } from "../logger";
 import { getWebhookConfig } from "../webhooks/config";
+import { ServiceDependencyError } from "../services/errors";
 
 const GITHUB_PR_URL_REGEX = /^https:\/\/github\.com\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+\/pull\/\d+$/;
 
@@ -135,23 +136,44 @@ async function fetchPrFromGitHub(
 
   const apiUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`;
 
-  let result: PrVerificationResult;
-  try {
-    const res = await (globalThis as any).fetch(apiUrl, { headers });
+  let result: PrVerificationResult | undefined;
+  let lastTransientError: unknown;
+  const maxAttempts = 3;
 
-    if (res.status === 404) {
-      result = { exists: false, closingIssueNumbers: [] };
-    } else if (!res.ok) {
-      // For transient errors (rate-limit, 5xx) we do not cache — just return
-      // the error so the caller can decide whether to treat as a hard failure.
-      logStructured("warn", "github_pr_api_error", {
-        owner,
-        repo,
-        prNumber,
-        status: res.status,
-      });
-      throw new Error(`GitHub API returned HTTP ${res.status} for PR ${owner}/${repo}#${prNumber}`);
-    } else {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await (globalThis as any).fetch(apiUrl, { headers });
+
+      if (res.status === 404) {
+        result = { exists: false, closingIssueNumbers: [] };
+        break;
+      }
+
+      if (!res.ok) {
+        const status = Number(res.status);
+        logStructured("warn", "github_pr_api_error", {
+          owner,
+          repo,
+          prNumber,
+          status,
+          attempt,
+          maxAttempts,
+        });
+
+        if ((status === 429 || status >= 500) && attempt < maxAttempts) {
+          lastTransientError = new Error(`GitHub API returned HTTP ${status}`);
+          continue;
+        }
+
+        throw new ServiceDependencyError({
+          operation: "bounty_store.submit.validate_github_pr",
+          dependency: "github-api",
+          statusCode: 502,
+          publicMessage: "GitHub is temporarily unavailable; submission status is unknown.",
+          cause: new Error(`GitHub API returned HTTP ${status} for PR ${owner}/${repo}#${prNumber}`),
+        });
+      }
+
       const json = await res.json();
       const body: string = typeof json.body === "string" ? json.body : "";
 
@@ -170,18 +192,41 @@ async function fetchPrFromGitHub(
       }
 
       result = { exists: true, closingIssueNumbers: Array.from(referenced) };
+      break;
+    } catch (err) {
+      if (err instanceof ServiceDependencyError) {
+        throw err;
+      }
+      lastTransientError = err;
+      if (attempt < maxAttempts) {
+        continue;
+      }
+      logStructured("warn", "github_pr_fetch_failed", {
+        owner,
+        repo,
+        prNumber,
+        attempt,
+        maxAttempts,
+        error: String(err),
+      });
+      throw new ServiceDependencyError({
+        operation: "bounty_store.submit.validate_github_pr",
+        dependency: "github-api",
+        statusCode: 502,
+        publicMessage: "GitHub is temporarily unavailable; submission status is unknown.",
+        cause: lastTransientError,
+      });
     }
-  } catch (err) {
-    if (err instanceof Error && err.message.startsWith("GitHub API returned")) {
-      throw err;
-    }
-    logStructured("warn", "github_pr_fetch_failed", {
-      owner,
-      repo,
-      prNumber,
-      error: String(err),
+  }
+
+  if (!result) {
+    throw new ServiceDependencyError({
+      operation: "bounty_store.submit.validate_github_pr",
+      dependency: "github-api",
+      statusCode: 502,
+      publicMessage: "GitHub is temporarily unavailable; submission status is unknown.",
+      cause: lastTransientError,
     });
-    throw new Error(`Failed to reach GitHub API to verify PR ${owner}/${repo}#${prNumber}: ${String(err)}`);
   }
 
   // Cache the result (including "not found" results so we don't hammer the API)

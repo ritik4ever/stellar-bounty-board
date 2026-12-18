@@ -1423,19 +1423,54 @@ app.post(
   '/api/bounties/:id/submit',
   submitLimiter,
   requireJsonContentType,
-  idempotencyMiddleware,
   validateBody(submitBountySchema),
   async (req: Request, res: Response) => {
     try {
-      const bounty = await submitBounty(
-        parseId(req.params.id),
-        req.body.contributor,
-        req.body.submissionUrl,
-        req.body.notes
+      const id = parseId(req.params.id);
+      const rawKey = req.headers['idempotency-key'];
+      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
+      const rawRequestId = req.headers['x-request-id'];
+      const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
+      const rawDeliveryId = req.headers['x-github-delivery'];
+      const deliveryRef = (Array.isArray(rawDeliveryId) ? rawDeliveryId[0] : rawDeliveryId)?.trim();
+      const eventRef = key || requestId || (typeof req.id === 'string' ? req.id : undefined);
+
+      const execute = async () => ({
+        status: 200,
+        body: {
+          data: await submitBounty(
+            id,
+            req.body.contributor,
+            req.body.submissionUrl,
+            req.body.notes,
+            { eventRef, deliveryRef }
+          ),
+        },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      // Scope the key to this route and bounty, and fingerprint the complete
+      // submit payload so an accidental key reuse cannot replay a different PR.
+      const { result, replayed } = await runIdempotent(
+        `submit:${id}:${key}`,
+        JSON.stringify([req.body.contributor, req.body.submissionUrl, req.body.notes ?? null]),
+        execute
       );
 
-      res.json({ data: bounty });
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
       sendError(res, req, error);
     }
   }
