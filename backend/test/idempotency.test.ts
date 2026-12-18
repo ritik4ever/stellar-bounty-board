@@ -90,6 +90,48 @@ describe('idempotency middleware', () => {
     expect(second.body).toEqual({ result: 20, processed: true });
   });
 
+  it('coalesces concurrent requests with the same key', async () => {
+    const app = express();
+    app.use(express.json());
+    let handlerCalls = 0;
+    let releaseHandler!: () => void;
+    const handlerGate = new Promise<void>((resolve) => {
+      releaseHandler = resolve;
+    });
+
+    app.post('/test', idempotencyMiddleware, async (_req, res) => {
+      handlerCalls += 1;
+      await handlerGate;
+      res.json({ handlerCalls });
+    });
+
+    const first = request(app)
+      .post('/test')
+      .set('Idempotency-Key', 'concurrent-key')
+      .send({ counter: 1 })
+      .then((response) => response);
+
+    await vi.waitFor(() => {
+      expect(handlerCalls).toBe(1);
+    });
+
+    const second = request(app)
+      .post('/test')
+      .set('Idempotency-Key', 'concurrent-key')
+      .send({ counter: 2 })
+      .then((response) => response);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(handlerCalls).toBe(1);
+
+    releaseHandler();
+    const [firstResponse, secondResponse] = await Promise.all([first, second]);
+
+    expect(firstResponse.body).toEqual({ handlerCalls: 1 });
+    expect(secondResponse.body).toEqual(firstResponse.body);
+    expect(handlerCalls).toBe(1);
+  });
+
   it('passes through when no Idempotency-Key is set', async () => {
     const app = buildApp();
 
