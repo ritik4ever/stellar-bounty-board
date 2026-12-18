@@ -49,7 +49,9 @@ const response = await fetch(`/api/bounties/${bountyId}/release`, {
 
 ### Verification Pipeline
 
-Requests pass through `createStellarSignatureAuthMiddleware()` or `createBountyCreationSignatureMiddleware()`:
+Existing-bounty actions pass through `createStellarSignatureAuthMiddleware()`.
+They use the following verification pipeline; creation uses the same configured
+maintainer allowlist but has its own payload contract below.
 
 1. **Header Verification:** Both `x-stellar-public-key` and `x-stellar-signature` must be present (HTTP 401 if missing).
 2. **Allowlist / Identity Verification:** The public key must be included in `MAINTAINER_PUBLIC_KEYS` or `MAINTAINER_PUBLIC_KEY` (HTTP 401 if unauthorized).
@@ -59,6 +61,17 @@ Requests pass through `createStellarSignatureAuthMiddleware()` or `createBountyC
 6. **Maintainer Matching:**
    - If `body.maintainer` is present, it must equal the signer's public key (HTTP 401).
    - If the bounty exists in the persistent store, the signer's proven public key must match the bounty's stored maintainer address (`bounty.maintainer === publicKeyHeader`). Signers attempting to modify bounties owned by other maintainers are rejected with **HTTP 403 Forbidden**.
+
+### Bounty creation signature
+
+`POST /api/bounties` requires the same configured maintainer allowlist. Its
+signature is verified over the UTF-8 JSON serialization of
+`{ repo, issueNumber, amount, tokenSymbol, deadline }` in that exact key order;
+`deadline` is read from `body.deadlineDays`. The signer must match both
+`x-stellar-public-key` and `body.maintainer`. Thus repository, issue number,
+amount, token, and deadline cannot be changed without invalidating the
+signature. Creation authentication runs before idempotency replay, and a
+replay is limited to the same signer and identical validated request body.
 
 ### Test Mode Enforcement
 

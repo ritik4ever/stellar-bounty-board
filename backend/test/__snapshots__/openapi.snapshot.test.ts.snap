@@ -1238,7 +1238,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
         ],
       },
       "post": {
-        "description": "Creates a new open bounty and persists it. Rate-limited to **5 requests per IP per minute**. The \`deadlineAt\` timestamp is computed as \`now + deadlineDays * 86400\`. An optional \`Idempotency-Key\` header replays the original response for retries made with the same key, so a client retrying after a timeout does not create a duplicate bounty.",
+        "description": "Creates a new open bounty and persists it. Requires an allowlisted Stellar maintainer key, matching \`x-stellar-public-key\`, \`body.maintainer\`, and a signature over the repository, issue number, amount, token symbol, and deadline. Rate-limited to **5 requests per IP per minute**. The \`deadlineAt\` timestamp is computed as \`now + deadlineDays * 86400\`. An optional \`Idempotency-Key\` header replays the original response for an identical request from the same maintainer; reusing the key with a different request returns 422.",
         "parameters": [
           {
             "in": "header",
@@ -1288,6 +1288,36 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
               },
             },
             "description": "Validation failed — see \`error\` field for details.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Maintainer signature is missing, invalid, or not authorized.",
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Idempotency-Key was already used with a different request.",
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Server maintainer public key configuration is missing.",
           },
         },
         "summary": "Create a bounty",
@@ -2122,10 +2152,28 @@ Response is cached with \`Cache-Control: public, max-age=300\` (5 min) since the
         "parameters": [
           {
             "in": "header",
+            "name": "x-stellar-public-key",
+            "required": true,
+            "schema": {
+              "description": "Allowlisted Stellar maintainer public key; must match body.maintainer.",
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "x-stellar-signature",
+            "required": true,
+            "schema": {
+              "description": "Signature of the canonical repository, issue, amount, token, and deadline payload.",
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
-              "description": "Optional key used to replay the original response for repeated requests.",
+              "description": "Optional key used to replay an identical request from the same maintainer.",
               "type": "string",
             },
           },
