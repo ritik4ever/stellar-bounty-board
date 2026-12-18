@@ -349,7 +349,8 @@ registry.registerPath({
     "Creates a new open bounty and persists it. " +
     "Rate-limited to **5 requests per IP per minute**. " +
     "The `deadlineAt` timestamp is computed as `now + deadlineDays * 86400`. " +
-    "An optional `Idempotency-Key` header replays the original response for retries made with the same key, so a client retrying after a timeout does not create a duplicate bounty.",
+    "An optional `Idempotency-Key` header replays the original response for retries made with the same key, so a client retrying after a timeout does not create a duplicate bounty. " +
+    "If an active bounty already links the same `repo` + `issueNumber` under a different `tokenSymbol`, the request is rejected with `409` (`BOUNTY_ISSUE_TOKEN_CONFLICT`) and the response names the existing bounty and its funding token/amount, preserving one traceable funding state per linked issue. Same-token duplicates, and re-creation after the existing bounty reaches a terminal status, remain allowed.",
   request: {
     headers: z.object({
       "Idempotency-Key": z.string().optional().openapi({
@@ -361,6 +362,9 @@ registry.registerPath({
   responses: {
     201: bountyDataResponse("Bounty created successfully."),
     400: errorResponse("Validation failed — see `error` field for details."),
+    409: errorResponse(
+      "An active bounty already links this repo+issue under a different token (`BOUNTY_ISSUE_TOKEN_CONFLICT`); `existingBounty` identifies it and its funding state."
+    ),
   },
 });
 

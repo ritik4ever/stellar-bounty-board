@@ -6,7 +6,11 @@ import { sendNotification, type NotificationRecipient } from './notificationServ
 import { logger, logStructured } from '../logger';
 import { getCache, type CacheAdapter } from './cache';
 import { getServicesConfig } from './config';
-import { BountyTransitionConflictError, wrapServiceError } from './errors';
+import {
+  BountyTransitionConflictError,
+  DuplicateBountyIssueTokenError,
+  wrapServiceError,
+} from './errors';
 import { bountiesCreatedTotal, bountiesReleasedTotal } from '../metrics';
 import { validateGithubPrUrlForRepo } from '../validation/prUrl';
 import { resolveTokenAddress } from '../utils';
@@ -896,9 +900,51 @@ function assertExpectedVersion(
  * @throws {Error} If token resolution fails or store write encounters an error
  * @throws {Error} When acquired store lock times out (concurrent access contention)
  */
-export async function createBounty(input: CreateBountyInput): Promise<BountyRecord> {
+export interface CreateBountyOptions {
+  /**
+   * Enforce the create-bounty API boundary (#1820): reject when an active
+   * (open/reserved/submitted/disputed, unarchived) bounty already links the
+   * same repo+issue under a different token. Opt-in so internal callers
+   * (recurring schedules, CSV import) keep their existing behaviour.
+   */
+  rejectDuplicateIssueWithDistinctToken?: boolean;
+}
+
+const ACTIVE_BOUNTY_STATUSES: ReadonlySet<BountyStatus> = new Set([
+  'open',
+  'reserved',
+  'submitted',
+  'disputed',
+]);
+
+export async function createBounty(
+  input: CreateBountyInput,
+  options: CreateBountyOptions = {}
+): Promise<BountyRecord> {
   return withStoreLock(async () => {
     const records = listBounties();
+    if (options.rejectDuplicateIssueWithDistinctToken) {
+      const requestedTokenSymbol = input.tokenSymbol.toUpperCase();
+      const existing = records.find(
+        (record) =>
+          !record.archived &&
+          ACTIVE_BOUNTY_STATUSES.has(record.status) &&
+          record.repo.toLowerCase() === input.repo.toLowerCase() &&
+          record.issueNumber === input.issueNumber &&
+          record.tokenSymbol.toUpperCase() !== requestedTokenSymbol
+      );
+      if (existing) {
+        throw new DuplicateBountyIssueTokenError({
+          existingBountyId: existing.id,
+          repo: existing.repo,
+          issueNumber: existing.issueNumber,
+          existingTokenSymbol: existing.tokenSymbol.toUpperCase(),
+          requestedTokenSymbol,
+          existingStatus: existing.status,
+          existingAmount: existing.amount,
+        });
+      }
+    }
     const createdAt = nowInSeconds();
     const bounty: BountyRecord = {
       id: nextId(records),
