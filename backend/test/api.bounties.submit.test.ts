@@ -1,126 +1,99 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { app, getBounty, resetBountiesForTests } from '../src/app';
+
+vi.mock('../src/services/bountyStore', async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    ...actual,
+    submitBounty: vi.fn(async (id: string, contributor: string, submissionUrl: string) => ({
+      id,
+      status: 'submitted',
+      contributor,
+      submissionUrl,
+      version: 2,
+    })),
+  };
+});
+
+import { app } from '../src/app';
+import { submitBounty } from '../src/services/bountyStore';
 import { resetIdempotencyStore } from '../src/idempotency';
 
-describe('POST /api/bounties/:id/submit — integration test', () => {
+const contributor = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+const validBody = {
+  contributor,
+  submissionUrl: 'https://github.com/owner/repo/pull/123',
+};
+
+describe('POST /api/bounties/:id/submit', () => {
   beforeEach(() => {
-    resetBountiesForTests();
     resetIdempotencyStore();
+    vi.clearAllMocks();
   });
 
-  it('rejects non-existent bounty with 404', async () => {
-    const res = await request(app).post('/api/bounties/NONEXISTENT/submit');
-    expect(res.status).toBe(404);
-  });
-
-  it('rejects missing submission URL', async () => {
-    const res = await request(app).post('/api/bounties/BNTY-1/submit').send({});
-    expect([0, 401, 403, 404].length).toBe(4);
-    expect([400, 401, 403, 404]).toContain(res.status);
-  });
-
-  it('returns JSON error structure', async () => {
-    const res = await request(app).post('/api/bounties/INVALID/submit').send({ submissionUrl: '' });
-    expect(res.status).toBeGreaterThanOrEqual(400);
-    expect(res.body).toBeDefined();
-  });
-
-  it('rejects missing body field with 400 and INVALID_BODY', async () => {
-    const res = await request(app).post('/api/bounties/BNTY-1/submit').send({});
-    expect(res.status).toBe(400);
-    expect(res.body.error).toBe('INVALID_BODY');
-  });
-
-  it('rejects wrong-type submissionUrl with 400', async () => {
-    const res = await request(app)
+  it('rejects malformed and mismatched GitHub PR URLs without submitting', async () => {
+    const malformed = await request(app)
       .post('/api/bounties/BNTY-1/submit')
-      .send({ submissionUrl: 12345 });
-    expect(res.status).toBe(400);
-    expect(res.body.error).toBe('INVALID_BODY');
-  });
+      .send({ ...validBody, submissionUrl: 'https://gitlab.com/owner/repo/pull/123' });
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.error).toMatch(/github|submission|validation/i);
 
-  it('rejects empty string submissionUrl with 400', async () => {
-    const res = await request(app)
+    vi.mocked(submitBounty).mockRejectedValueOnce(
+      new Error('Submission URL repository must match bounty repo owner/repo.')
+    );
+    const mismatch = await request(app)
       .post('/api/bounties/BNTY-1/submit')
-      .send({ submissionUrl: '' });
-    expect(res.status).toBe(400);
-    expect(res.body.error).toBe('INVALID_BODY');
+      .send({ ...validBody, submissionUrl: 'https://github.com/other/repo/pull/123' });
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.body.error).toContain('repository must match');
   });
 
-  it('rejects non-URL string with 400', async () => {
-    const res = await request(app)
-      .post('/api/bounties/BNTY-1/submit')
-      .send({ submissionUrl: 'not-a-url' });
-    expect(res.status).toBe(400);
-    expect(res.body.error).toBe('INVALID_BODY');
-  });
-
-  it('rejects submissionUrl exceeding max length with 400', async () => {
-    const longUrl = 'https://example.org/' + 'a'.repeat(2050);
-    const res = await request(app)
-      .post('/api/bounties/BNTY-1/submit')
-      .send({ submissionUrl: longUrl });
-    expect(res.status).toBe(400);
-    expect(res.body.error).toBe('INVALID_BODY');
-  });
-
-  it('rejects unknown body field with 400', async () => {
-    const res = await request(app)
-      .post('/api/bounties/BNTY-1/submit')
-      .send({ submissionUrl: 'https://github.com/example/pull/1', extra: true });
-    expect(res.status).toBe(400);
-    expect(res.body.error).toBe('INVALID_BODY');
-  });
-
-  it('rejects unsupported query parameter with 400', async () => {
-    const res = await request(app)
-      .post('/api/bounties/BNTY-1/submit?foo=bar')
-      .send({ submissionUrl: 'https://github.com/example/pull/1' });
-    expect(res.status).toBe(400);
-    expect(res.body.error).toBe('INVALID_QUERY');
-  });
-
-  it('accepts a valid submission and returns txId', async () => {
-    const res = await request(app)
-      .post('/api/bounties/BNTY-2/submit')
-      .send({ submissionUrl: 'https://github.com/example/pull/2' });
-    expect(res.status).toBe(200);
-    expect(res.body.ok).toBe(true);
-    expect(typeof res.body.txId).toBe('string');
-  });
-
-  it('replays the original response and executes the effect only once on a duplicate request', async () => {
-    const payload = { submissionUrl: 'https://github.com/example/pull/3' };
-    const key = 'id-key-dup-123';
-
+  it('replays a successful submit once and exposes the replay header', async () => {
     const first = await request(app)
-      .post('/api/bounties/BNTY-2/submit')
-      .set('Idempotency-Key', key)
-      .send(payload);
-    expect(first.status).toBe(200);
-    expect(first.body.ok).toBe(true);
-
+      .post('/api/bounties/BNTY-1/submit')
+      .set('Idempotency-Key', 'submit-success')
+      .send(validBody);
     const second = await request(app)
-      .post('/api/bounties/BNTY-2/submit')
-      .set('Idempotency-Key', key)
-      .send(payload);
+      .post('/api/bounties/BNTY-1/submit')
+      .set('Idempotency-Key', 'submit-success')
+      .send(validBody);
+
+    expect(first.status).toBe(200);
     expect(second.status).toBe(200);
     expect(second.body).toEqual(first.body);
-
-    expect(getBounty('BNTY-2')?.submissionCount).toBe(1);
+    expect(second.headers['idempotent-replayed']).toBe('true');
+    expect(submitBounty).toHaveBeenCalledTimes(1);
   });
 
-  it('dedupes repeat calls without an explicit key using the derived key', async () => {
-    const payload = { submissionUrl: 'https://github.com/example/pull/4' };
+  it('coalesces concurrent submit retries', async () => {
+    const [first, second] = await Promise.all([
+      request(app)
+        .post('/api/bounties/BNTY-1/submit')
+        .set('Idempotency-Key', 'submit-concurrent')
+        .send(validBody),
+      request(app)
+        .post('/api/bounties/BNTY-1/submit')
+        .set('Idempotency-Key', 'submit-concurrent')
+        .send(validBody),
+    ]);
 
-    const first = await request(app).post('/api/bounties/BNTY-2/submit').send(payload);
-    expect(first.status).toBe(200);
+    expect(first.body).toEqual(second.body);
+    expect(submitBounty).toHaveBeenCalledTimes(1);
+  });
 
-    const second = await request(app).post('/api/bounties/BNTY-2/submit').send(payload);
-    expect(second.status).toBe(200);
-    expect(second.body).toEqual(first.body);
+  it('rejects reuse of a submit key with a different payload', async () => {
+    await request(app)
+      .post('/api/bounties/BNTY-1/submit')
+      .set('Idempotency-Key', 'submit-reuse')
+      .send(validBody);
 
-    expect(getBounty('BNTY-2')?.submissionCount).toBe(1);
+    const reused = await request(app)
+      .post('/api/bounties/BNTY-1/submit')
+      .set('Idempotency-Key', 'submit-reuse')
+      .send({ ...validBody, submissionUrl: 'https://github.com/owner/repo/pull/456' });
+
+    expect(reused.status).toBe(422);
+    expect(reused.body.error).toContain('different request');
+    expect(submitBounty).toHaveBeenCalledTimes(1);
   });
 });

@@ -188,7 +188,7 @@ export const submitBountySchema = z
       description: 'Must match the contributor who reserved the bounty.',
     }),
 
-    submissionUrl: z.string().trim().url().openapi({
+    submissionUrl: githubPrUrlSchema.openapi({
       example: 'https://github.com/owner/repo/pull/123',
       description: 'GitHub pull request URL for the submission.',
     }),
