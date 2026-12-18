@@ -14,6 +14,7 @@ import {
   openIssueSchema,
   bountyIdSchema,
   reserveBountySchema,
+  releaseBountyBodySchema,
   resolveDisputeBountySchema,
   submitBountySchema,
   updateNotesSchema,
@@ -30,6 +31,7 @@ registry.register("BountyAuditLogPagination", bountyAuditLogPaginationSchema);
 registry.register("BountyAuditLogListResponse", bountyAuditLogListResponseSchema);
 registry.register("CreateBountyRequest", createBountySchema);
 registry.register("ReserveBountyRequest", reserveBountySchema);
+registry.register("ReleaseBountyRequest", releaseBountyBodySchema);
 registry.register("SubmitBountyRequest", submitBountySchema);
 registry.register("MaintainerActionRequest", maintainerActionSchema);
 registry.register("RefundBountyRequest", refundBountyBodySchema);
@@ -410,16 +412,28 @@ registry.registerPath({
   tags: ["Bounties"],
   summary: "Release payment for a bounty",
   description:
-    "Transitions a `submitted` bounty to `released`, indicating payment has been sent. " +
+    "Transitions a `submitted` bounty to `released`. This endpoint is status-gated, not deadline-gated: " +
+    "a submitted bounty may be released at or after its deadline. The response preserves the bounty's " +
+    "stored contributor as the payout recipient; the request cannot override that address. " +
     "Only the maintainer address recorded on the bounty may call this endpoint. " +
-    "Rate-limited to **5 requests per IP per minute**.",
+    "The body must contain only `maintainer` and optional `transactionHash`; unknown fields are rejected. " +
+    "A repeated request with the same idempotency key replays the original response; reusing that key " +
+    "with a different request returns 422. " +
+    "Rate-limited to **10 requests per IP per minute by default**; the ceiling is configurable.",
   request: {
     params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),
-    body: jsonBody(maintainerActionSchema),
+    body: jsonBody(releaseBountyBodySchema),
   },
   responses: {
-    200: bountyDataResponse("Payment released."),
-    400: errorResponse("Bounty not found, not submitted, maintainer mismatch, or validation failed."),
+    200: bountyDataResponse(
+      "Release recorded. The returned bounty remains assigned to its stored contributor."
+    ),
+    400: errorResponse(
+      "Invalid request, bounty not found, bounty not submitted, or maintainer does not match."
+    ),
+    401: errorResponse("Maintainer signature is missing, invalid, or unauthorized."),
+    422: errorResponse("Idempotency-Key was already used with a different request."),
+    429: errorResponse("Release rate limit exceeded."),
   },
 });
 
