@@ -464,7 +464,7 @@
           },
           "expectedVersion": {
             "type": "integer",
-            "minimum": 1,
+            "exclusiveMinimum": 0,
             "description": "Optional positive version number for race condition prevention. If provided, must match current bounty version.",
             "example": 1
           }
@@ -517,6 +517,25 @@
         },
         "required": [
           "maintainer"
+        ]
+      },
+      "RefundBountyRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MaintainerActionRequest"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "expectedVersion": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "description": "Optional version read by the client. A mismatch is rejected with 409 and the current version.",
+                "example": 2
+              }
+            },
+            "additionalProperties": false
+          }
         ]
       },
       "UpdateNotesRequest": {
@@ -873,7 +892,25 @@
           {
             "schema": {
               "type": "string",
-              "description": "Optional key used to replay the original response for repeated requests."
+              "description": "Allowlisted Stellar maintainer public key; must match body.maintainer."
+            },
+            "required": true,
+            "name": "x-stellar-public-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Signature of the canonical repository, issue, amount, token, and deadline payload."
+            },
+            "required": true,
+            "name": "x-stellar-signature",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Optional key used to replay an identical request from the same maintainer."
             },
             "required": false,
             "name": "Idempotency-Key",
@@ -950,8 +987,7 @@
                   "required": [
                     "error",
                     "retryAfter"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               }
             }
@@ -1202,7 +1238,7 @@
           "Bounties"
         ],
         "summary": "Create a bounty",
-        "description": "Creates a new open bounty and persists it. Rate-limited to **5 requests per IP per minute**. The `deadlineAt` timestamp is computed as `now + deadlineDays * 86400`. An optional `Idempotency-Key` header replays the original response for retries made with the same key, so a client retrying after a timeout does not create a duplicate bounty.",
+        "description": "Creates a new open bounty and persists it. Requires an allowlisted Stellar maintainer key, matching `x-stellar-public-key`, `body.maintainer`, and a signature over the repository, issue number, amount, token symbol, and deadline. Rate-limited to **5 requests per IP per minute**. The `deadlineAt` timestamp is computed as `now + deadlineDays * 86400`. An optional `Idempotency-Key` header replays the original response for an identical request from the same maintainer; reusing the key with a different request returns 422.",
         "parameters": [
           {
             "schema": {
@@ -1245,6 +1281,36 @@
           },
           "400": {
             "description": "Validation failed — see `error` field for details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Maintainer signature is missing, invalid, or not authorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency-Key was already used with a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server maintainer public key configuration is missing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1927,8 +1993,8 @@
           {
             "schema": {
               "type": "string",
-              "example": "BNT-0001",
-              "minLength": 1
+              "minLength": 1,
+              "example": "BNT-0001"
             },
             "required": true,
             "name": "id",
@@ -2162,7 +2228,7 @@
           "Bounties"
         ],
         "summary": "Refund a bounty",
-        "description": "Transitions an `open` or `reserved` bounty to `refunded`. Cannot be called on `submitted`, `released`, or already `refunded` bounties. Only the maintainer address recorded on the bounty may call this endpoint. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions an `open` or `reserved` bounty to `refunded`. Cannot be called on `submitted`, `released`, or already `refunded` bounties. Only the maintainer address recorded on the bounty may call this endpoint. Send the version you read in `expectedVersion` to make a race with a reservation arrive as a defined `409` instead of a silent overwrite. Rate-limited to **5 requests per IP per minute**.",
         "parameters": [
           {
             "schema": {
@@ -2179,7 +2245,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MaintainerActionRequest"
+                "$ref": "#/components/schemas/RefundBountyRequest"
               }
             }
           }
@@ -2205,6 +2271,16 @@
           },
           "400": {
             "description": "Bounty not found, already finalised, maintainer mismatch, or validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`expectedVersion` no longer matches the stored bounty; the response carries the current version and status.",
             "content": {
               "application/json": {
                 "schema": {

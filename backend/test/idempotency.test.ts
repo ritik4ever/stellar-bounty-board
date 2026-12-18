@@ -292,7 +292,7 @@ describe('POST /api/bounties idempotency (#1194)', () => {
     return app;
   }
 
-  it('replays the original response and does not re-execute the create for a repeated key', async () => {
+  it('replays the original response for the same authorized create request', async () => {
     const app = await getApp();
     const key = `create-replay-${randomUUID()}`;
 
@@ -302,15 +302,36 @@ describe('POST /api/bounties idempotency (#1194)', () => {
       .send(validCreateBody)
       .expect(201);
 
-    // Second call carries a different body; the cached response must still win.
     const second = await request(app)
       .post('/api/bounties')
       .set('Idempotency-Key', key)
-      .send({ ...validCreateBody, issueNumber: 1234, title: 'A different bounty entirely' })
+      .send(validCreateBody)
       .expect(201);
 
     expect(second.body).toEqual(first.body);
     expect(second.body.data.id).toBe(first.body.data.id);
+    expect(second.headers['idempotent-replayed']).toBe('true');
+  });
+
+  it('rejects reuse of a key for a different create payload', async () => {
+    const app = await getApp();
+    const key = `create-key-reuse-${randomUUID()}`;
+
+    await request(app)
+      .post('/api/bounties')
+      .set('Idempotency-Key', key)
+      .send(validCreateBody)
+      .expect(201);
+
+    await request(app)
+      .post('/api/bounties')
+      .set('Idempotency-Key', key)
+      .send({ ...validCreateBody, tokenSymbol: 'USDC' })
+      .expect(422);
+
+    const list = await request(app).get('/api/bounties').expect(200);
+    expect(list.body.total).toBe(1);
+    expect(list.body.data[0].tokenSymbol).toBe('XLM');
   });
 
   it('produces exactly one effect from a duplicated request', async () => {
@@ -357,6 +378,30 @@ describe('POST /api/bounties idempotency (#1194)', () => {
       .expect(201);
 
     expect(second.body.data.id).not.toBe(first.body.data.id);
+
+    const list = await request(app).get('/api/bounties').expect(200);
+    expect(list.body.total).toBe(2);
+  });
+
+  it('keeps same-issue bounties in different tokens independent when keys differ', async () => {
+    const app = await getApp();
+
+    const xlm = await request(app)
+      .post('/api/bounties')
+      .set('Idempotency-Key', `create-xlm-${randomUUID()}`)
+      .send(validCreateBody)
+      .expect(201);
+
+    const usdc = await request(app)
+      .post('/api/bounties')
+      .set('Idempotency-Key', `create-usdc-${randomUUID()}`)
+      .send({ ...validCreateBody, tokenSymbol: 'USDC' })
+      .expect(201);
+
+    expect(usdc.body.data.id).not.toBe(xlm.body.data.id);
+    expect(usdc.body.data.repo).toBe(xlm.body.data.repo);
+    expect(usdc.body.data.issueNumber).toBe(xlm.body.data.issueNumber);
+    expect(usdc.body.data.tokenSymbol).toBe('USDC');
 
     const list = await request(app).get('/api/bounties').expect(200);
     expect(list.body.total).toBe(2);

@@ -1290,7 +1290,6 @@ app.post(
   createBountyLimiter,
   enforceBodyLimit(DEFAULT_BODY_LIMIT),
   requireJsonContentType,
-  idempotencyMiddleware,
   maintainerLimiter,
   createBountyCreationSignatureMiddleware(),
   (req: Request, res: Response, next: NextFunction) => {
@@ -1311,9 +1310,35 @@ app.post(
     }
 
     try {
-      const bounty = await createBounty(req.body);
-      res.status(201).json({ data: bounty });
+      const rawKey = req.headers['idempotency-key'];
+      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
+      const execute = async () => ({
+        status: 201,
+        body: { data: await createBounty(req.body) },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      const signer = req.signerPublicKey ?? req.body.maintainer;
+      const { result, replayed } = await runIdempotent(
+        `create:${signer}:${key}`,
+        JSON.stringify(req.body),
+        execute
+      );
+
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
       sendError(res, req, error);
     }
   }

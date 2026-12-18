@@ -112,8 +112,14 @@ registry.registerPath({
     "An optional `Idempotency-Key` header replays the original response for retries made with the same key.",
   request: {
     headers: z.object({
+      "x-stellar-public-key": z.string().openapi({
+        description: "Allowlisted Stellar maintainer public key; must match body.maintainer.",
+      }),
+      "x-stellar-signature": z.string().openapi({
+        description: "Signature of the canonical repository, issue, amount, token, and deadline payload.",
+      }),
       "Idempotency-Key": z.string().optional().openapi({
-        description: "Optional key used to replay the original response for repeated requests.",
+        description: "Optional key used to replay an identical request from the same maintainer.",
       }),
     }),
   },
@@ -347,9 +353,10 @@ registry.registerPath({
   summary: "Create a bounty",
   description:
     "Creates a new open bounty and persists it. " +
+    "Requires an allowlisted Stellar maintainer key, matching `x-stellar-public-key`, `body.maintainer`, and a signature over the repository, issue number, amount, token symbol, and deadline. " +
     "Rate-limited to **5 requests per IP per minute**. " +
     "The `deadlineAt` timestamp is computed as `now + deadlineDays * 86400`. " +
-    "An optional `Idempotency-Key` header replays the original response for retries made with the same key, so a client retrying after a timeout does not create a duplicate bounty.",
+    "An optional `Idempotency-Key` header replays the original response for an identical request from the same maintainer; reusing the key with a different request returns 422.",
   request: {
     headers: z.object({
       "Idempotency-Key": z.string().optional().openapi({
@@ -361,6 +368,9 @@ registry.registerPath({
   responses: {
     201: bountyDataResponse("Bounty created successfully."),
     400: errorResponse("Validation failed — see `error` field for details."),
+    401: errorResponse("Maintainer signature is missing, invalid, or not authorized."),
+    500: errorResponse("Server maintainer public key configuration is missing."),
+    422: errorResponse("Idempotency-Key was already used with a different request."),
   },
 });
 

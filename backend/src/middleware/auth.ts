@@ -106,21 +106,21 @@ export function verifyCallerIsMaintainer(
 }
 
 /**
- * Verifies that a bounty-creation request was signed by the maintainer named
- * in its body.
+ * Verifies that a bounty-creation request was signed by a configured maintainer
+ * named in both the request body and `x-stellar-public-key`.
  *
  * The signed message is the UTF-8 JSON of
  * `{ repo, issueNumber, amount, tokenSymbol, deadline }` in that key order,
  * where `deadline` is taken from `body.deadlineDays`. The signature comes from
  * the `x-stellar-signature` header, as hex or base64, optionally prefixed with
- * `0x`, `sig=` or `signature=`. It is checked against `body.maintainer`.
+ * `0x`, `sig=` or `signature=`.
  *
  * Must run after `express.json()`. Skipped entirely (calls `next()`) when
  * `NODE_ENV === "test"` unless `STELLAR_AUTH_ENFORCED === "true"`.
  *
- * Responds 401 when the header is missing, `body.maintainer` is missing or
- * not a string, or the signature does not verify (including when
- * `maintainer` is not a valid Stellar public key).
+ * Responds 500 when no maintainer keys are configured, and 401 when either
+ * header is missing, the signer is not allowlisted, the body maintainer does
+ * not match the signer, or the signature does not verify.
  *
  * Never throws and never calls `next(err)`; key-parsing and verification
  * errors from the Stellar SDK are treated as a failed verification.
@@ -138,9 +138,26 @@ export function createBountyCreationSignatureMiddleware(): RequestHandler {
       return;
     }
 
+    const allowedMaintainerKeys = getMaintainerPublicKeys();
+    if (allowedMaintainerKeys.length === 0) {
+      res.status(500).json({ error: 'Server maintainer public key configuration is missing.' });
+      return;
+    }
+
     const signatureHeader = normalizeHeaderValue(req.header(HEADER_SIGNATURE));
+    const publicKeyHeader = normalizeHeaderValue(req.header(HEADER_PUBLIC_KEY));
     if (!signatureHeader) {
       res.status(401).json({ error: `Missing ${HEADER_SIGNATURE} header.` });
+      return;
+    }
+
+    if (!publicKeyHeader) {
+      res.status(401).json({ error: `Missing ${HEADER_PUBLIC_KEY} header.` });
+      return;
+    }
+
+    if (!allowedMaintainerKeys.includes(publicKeyHeader)) {
+      res.status(401).json({ error: 'Unauthorized Stellar public key.' });
       return;
     }
 
@@ -154,12 +171,17 @@ export function createBountyCreationSignatureMiddleware(): RequestHandler {
       return;
     }
 
+    if (maintainer.trim() !== publicKeyHeader) {
+      res.status(401).json({ error: 'Request maintainer does not match signer public key.' });
+      return;
+    }
+
     const canonicalPayload = Buffer.from(
       JSON.stringify({ repo, issueNumber, amount, tokenSymbol, deadline: deadlineDays }),
       'utf8'
     );
 
-    if (!verifyStellarSignature(maintainer, canonicalPayload, signatureHeader)) {
+    if (!verifyStellarSignature(publicKeyHeader, canonicalPayload, signatureHeader)) {
       res
         .status(401)
         .json({
@@ -168,6 +190,7 @@ export function createBountyCreationSignatureMiddleware(): RequestHandler {
       return;
     }
 
+    req.signerPublicKey = publicKeyHeader;
     next();
   };
 }
