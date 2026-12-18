@@ -374,13 +374,21 @@ registry.registerPath({
   description:
     "Assigns a contributor to an `open` bounty, transitioning its status to `reserved`. " +
     "Only one contributor can hold a reservation at a time. " +
+    "Reuse the same `Idempotency-Key` for retries; successful reservations and unknown outcomes are replayed instead of re-executing the transition. " +
+    "Retries are bounded at three execution attempts. " +
     "Rate-limited to **10 requests per IP per minute**.",
   request: {
     params: z.object({ id: bountyIdSchema }),
+    headers: z.object({
+      "Idempotency-Key": z.string().optional().openapi({
+        description: "Optional key used to replay the reservation outcome for retries.",
+      }),
+    }),
     body: jsonBody(reserveBountySchema),
   },
   responses: {
     200: bountyDataResponse("Bounty successfully reserved."),
+    503: errorResponse("The reserve outcome remains unknown after the bounded retry attempts."),
     400: errorResponse(
       "Bounty not found, not open, or request input is invalid (`BOUNTY_RESERVE_INVALID_INPUT`)."
     ),

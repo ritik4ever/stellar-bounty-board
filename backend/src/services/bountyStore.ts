@@ -792,7 +792,16 @@ export async function listBountiesCached(
  * @returns {Promise<void>} A promise that resolves when the cache has been invalidated.
  */
 export async function invalidateBountyCache(cache: CacheAdapter = getCache()): Promise<void> {
-  await cache.del(BOUNTY_LIST_CACHE_KEY);
+  try {
+    await cache.del(BOUNTY_LIST_CACHE_KEY);
+  } catch (err) {
+    // The mutation is already durable at this point. A cache failure must not
+    // change a committed transition into an unknown/failed API outcome.
+    logStructured('warn', 'bounty_cache_invalidation_failed', {
+      cacheKey: BOUNTY_LIST_CACHE_KEY,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 /**

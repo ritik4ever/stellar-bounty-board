@@ -120,4 +120,33 @@ describe("listBountiesCached", () => {
     await invalidateBountyCache(cache);
     expect((await listBountiesCached({}, cache)).length).toBe(2);
   });
+
+  it("does not turn a durable mutation into a failure when cache invalidation fails", async () => {
+    const { createBounty, reserveBounty, invalidateBountyCache, listBounties } =
+      await import("../src/services/bountyStore");
+    const { CONTRIBUTOR } = await import("./fixtures");
+
+    const bounty = await createBounty({
+      repo: "acme/widget",
+      issueNumber: 500,
+      title: "Cache failure reserve test bounty",
+      summary: "A sufficiently long summary for the cache-failure reserve test.",
+      maintainer: MAINTAINER,
+      tokenSymbol: "XLM",
+      amount: 100,
+      deadlineDays: 30,
+      labels: [],
+    });
+
+    const failingCache = {
+      get: vi.fn(),
+      set: vi.fn(),
+      del: vi.fn().mockRejectedValue(new Error("cache unavailable")),
+    };
+    await expect(invalidateBountyCache(failingCache)).resolves.toBeUndefined();
+
+    const reserved = await reserveBounty(bounty.id, CONTRIBUTOR);
+    expect(reserved.status).toBe("reserved");
+    expect(listBounties().find((record) => record.id === bounty.id)?.status).toBe("reserved");
+  });
 });
