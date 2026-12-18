@@ -765,6 +765,7 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
             "$ref": "#/components/schemas/MaintainerActionRequest",
           },
           {
+            "additionalProperties": false,
             "default": undefined,
             "properties": {
               "expectedVersion": {
@@ -777,6 +778,26 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
             "type": "object",
           },
         ],
+      },
+      "ReleaseBountyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "maintainer": {
+            "description": "Must match the maintainer address on the bounty.",
+            "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+            "type": "string",
+          },
+          "transactionHash": {
+            "description": "Optional transaction hash for the release/refund action (64-char hex).",
+            "example": "0000000000000000000000000000000000000000000000000000000000000000",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "maintainer",
+        ],
+        "type": "object",
       },
       "ReserveBountyRequest": {
         "additionalProperties": false,
@@ -1720,7 +1741,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/release": {
       "post": {
-        "description": "Transitions a \`submitted\` bounty to \`released\`, indicating payment has been sent. Only the maintainer address recorded on the bounty may call this endpoint. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions a \`submitted\` bounty to \`released\`. This endpoint is status-gated, not deadline-gated: a submitted bounty may be released at or after its deadline. The response preserves the bounty's stored contributor as the payout recipient; the request cannot override that address. Only the maintainer address recorded on the bounty may call this endpoint. The body must contain only \`maintainer\` and optional \`transactionHash\`; unknown fields are rejected. A repeated request with the same idempotency key replays the original response; reusing that key with a different request returns 422. Rate-limited to **10 requests per IP per minute by default**; the ceiling is configurable.",
         "parameters": [
           {
             "in": "path",
@@ -1736,7 +1757,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MaintainerActionRequest",
+                "$ref": "#/components/schemas/ReleaseBountyRequest",
               },
             },
           },
@@ -1759,7 +1780,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 },
               },
             },
-            "description": "Payment released.",
+            "description": "Release recorded. The returned bounty remains assigned to its stored contributor.",
           },
           "400": {
             "content": {
@@ -1769,7 +1790,37 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 },
               },
             },
-            "description": "Bounty not found, not submitted, maintainer mismatch, or validation failed.",
+            "description": "Invalid request, bounty not found, bounty not submitted, or maintainer does not match.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Maintainer signature is missing, invalid, or unauthorized.",
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Idempotency-Key was already used with a different request.",
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Release rate limit exceeded.",
           },
         },
         "summary": "Release payment for a bounty",

@@ -53,6 +53,7 @@ import {
   extendDeadlineSchema,
   resolveDisputeBountySchema,
   maintainerActionSchema,
+  releaseBountyBodySchema,
   refundBountyBodySchema,
   bulkActionSchema,
   reserveBountyRequestSchema,
@@ -1424,13 +1425,14 @@ app.post(
  */
 const releaseBountyParamsSchema = z.object({ id: bountyIdSchema }).strict();
 const releaseBountyQuerySchema = z.object({}).strict();
-const releaseBountyBodySchema = maintainerActionSchema;
 
-const releaseBountyRequestSchema = z.object({
-  params: releaseBountyParamsSchema,
-  query: releaseBountyQuerySchema,
-  body: releaseBountyBodySchema,
-});
+const releaseBountyRequestSchema = z
+  .object({
+    params: releaseBountyParamsSchema,
+    query: releaseBountyQuerySchema,
+    body: releaseBountyBodySchema,
+  })
+  .strict();
 
 /**
  * Request for `POST /api/bounties/:id/refund`.
