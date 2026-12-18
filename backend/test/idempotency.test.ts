@@ -10,6 +10,11 @@ import {
   __resetIdempotencyStoreForTests,
 } from '../src/middleware/idempotency';
 import { CONTRIBUTOR, MAINTAINER, validCreateBody } from './fixtures';
+import {
+  IdempotencyOutcomeUnknownError,
+  resetIdempotencyStore,
+  runIdempotent,
+} from '../src/idempotency';
 
 let storeFile: string;
 
@@ -262,6 +267,47 @@ describe('idempotency middleware', () => {
 
     expect(second.status).toBe(first.status);
     expect(second.body).toEqual(first.body);
+  });
+});
+
+describe('runIdempotent bounded execution', () => {
+  beforeEach(() => resetIdempotencyStore());
+
+  it('bounds retries and surfaces an unknown outcome after three failures', async () => {
+    const exec = vi.fn(async () => {
+      throw new Error('temporary persistence failure');
+    });
+
+    await expect(runIdempotent('reserve:BNT-1:key', 'contributor', exec)).rejects.toThrow(
+      'temporary persistence failure',
+    );
+    await expect(runIdempotent('reserve:BNT-1:key', 'contributor', exec)).rejects.toThrow(
+      'temporary persistence failure',
+    );
+    await expect(runIdempotent('reserve:BNT-1:key', 'contributor', exec)).rejects.toBeInstanceOf(
+      IdempotencyOutcomeUnknownError,
+    );
+
+    const replay = await runIdempotent('reserve:BNT-1:key', 'contributor', exec);
+    expect(replay.replayed).toBe(true);
+    expect(replay.result.status).toBe(503);
+    expect(replay.result.body).toMatchObject({ error: 'OUTCOME_UNKNOWN' });
+    expect(exec).toHaveBeenCalledTimes(3);
+  });
+
+  it('replays a successful result and does not execute the effect again', async () => {
+    const exec = vi.fn(async () => ({
+      status: 200,
+      body: { data: { id: 'BNT-1', status: 'reserved' } },
+    }));
+
+    const first = await runIdempotent('reserve:BNT-1:key-2', 'contributor', exec);
+    const replay = await runIdempotent('reserve:BNT-1:key-2', 'contributor', exec);
+
+    expect(first.replayed).toBe(false);
+    expect(replay.replayed).toBe(true);
+    expect(replay.result).toEqual(first.result);
+    expect(exec).toHaveBeenCalledTimes(1);
   });
 });
 
