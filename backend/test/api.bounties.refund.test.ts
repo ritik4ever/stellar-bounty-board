@@ -118,4 +118,31 @@ describe("POST /api/bounties/:id/refund", () => {
 
     expect(res.body.error).toMatch(/not found/i);
   });
+
+  it("returns the same finalized refund instead of adding a duplicate refund event", async () => {
+    const app = await getApp();
+    const id = await createBounty(app);
+    const body = { maintainer: MAINTAINER, transactionHash: "c".repeat(64) };
+
+    const first = await request(app)
+      .post(`/api/bounties/${id}/refund`)
+      .set("Idempotency-Key", "refund-retry-after-commit")
+      .send(body)
+      .expect(200);
+    const retry = await request(app)
+      .post(`/api/bounties/${id}/refund`)
+      .set("Idempotency-Key", "refund-retry-after-commit")
+      .send(body)
+      .expect(200);
+
+    expect(retry.body).toEqual(first.body);
+
+    const audit = await request(app)
+      .get(`/api/bounties/${id}/audit-log`)
+      .query({ page: 1, pageSize: 10 })
+      .expect(200);
+    expect(audit.body.data.map((entry: { transition: string }) => entry.transition)).toEqual([
+      "refund",
+    ]);
+  });
 });

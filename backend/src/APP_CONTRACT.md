@@ -27,3 +27,13 @@ index.ts → app.ts → routes/ → services/ → store.ts
 The import chain is strictly top-down. No circular imports.
 
 <!-- Documented: 2026-10-01 — per issue #1297 -->
+
+## Payout and refund idempotency
+
+Release and refund mutations accept an optional `Idempotency-Key`. The key is
+scoped to the bounty and mutation type, and identical retries replay the
+persisted result instead of adding another release or refund transition.
+Execution is bounded to three attempts; after three failures a retry receives
+`503 OUTCOME_UNKNOWN` until the outcome is confirmed. Persisted-state recovery
+also makes a request safe if the client timed out after the bounty transition
+had committed.
