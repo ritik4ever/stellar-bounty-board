@@ -8,7 +8,7 @@ import { getCache, type CacheAdapter } from './cache';
 import { getServicesConfig } from './config';
 import { BountyTransitionConflictError, wrapServiceError } from './errors';
 import { bountiesCreatedTotal, bountiesReleasedTotal } from '../metrics';
-import { validateGithubPrUrlForRepo } from '../validation/prUrl';
+import { extractGithubPrRepo, validateGithubPrUrlForRepo } from '../validation/prUrl';
 import { resolveTokenAddress } from '../utils';
 import {
   recordPostgresAuditEvent,
@@ -1699,24 +1699,37 @@ export async function cancelBounty(
   });
 }
 
+export interface DisputeBountyOptions {
+  /** Optional repository slug (`owner/repo`) provided by caller; must match `bounty.repo`. */
+  repo?: string;
+  /** Authenticated Stellar public key from request signature middleware. */
+  signerPublicKey?: string;
+}
+
 /**
- * Disputes a submitted bounty, transitioning it to "disputed" status.
+ * Raise a dispute on a submitted bounty.
  *
- * Acquires a file lock during execution. Only the contributor who submitted
- * the bounty can dispute it, and only when the bounty is in "submitted" status.
+ * Transitions a bounty from "submitted" to "disputed" status, preventing automatic
+ * release or refund until an arbiter resolves it. Only the contributor who submitted
+ * the bounty can raise a dispute, and only on or before `bounty.deadlineAt`.
  *
- * @param {string} id - The unique ID of the bounty.
- * @param {string} contributor - The Stellar address of the contributor disputing the bounty.
- * @param {string} reason - The reason for disputing the bounty.
+ * @param {string} id - The bounty ID to dispute.
+ * @param {string} contributor - The Stellar public key of the contributor raising the dispute.
+ * @param {string} reason - The reason for disputing the bounty (1–500 chars after trimming).
+ * @param {DisputeBountyOptions} [options] - Optional repository and authenticated signer context.
  * @returns {Promise<BountyRecord>} A promise that resolves to the updated bounty record.
  * @throws {Error} If the bounty is not found.
- * @throws {Error} If the contributor address does not match the bounty's contributor.
  * @throws {Error} If the bounty status is not "submitted".
+ * @throws {Error} If the contributor or authenticated signer does not match the bounty's contributor.
+ * @throws {Error} If the repository identity does not match the bounty's repository.
+ * @throws {Error} If the dispute rationale is empty or exceeds 500 characters.
+ * @throws {Error} If the bounty's allowed dispute window (`deadlineAt`) has expired.
  */
 export async function disputeBounty(
   id: string,
   contributor: string,
-  reason: string
+  reason: string,
+  options?: DisputeBountyOptions
 ): Promise<BountyRecord> {
   return withStoreLock(async () => {
     const records = listBounties();
@@ -1725,16 +1738,47 @@ export async function disputeBounty(
     if (bounty.status !== 'submitted') {
       throw new Error('Only submitted bounties can be disputed.');
     }
+    if (options?.signerPublicKey && options.signerPublicKey !== contributor) {
+      throw new Error('Authenticated signer does not match contributor.');
+    }
     if (bounty.contributor !== contributor) {
       throw new Error('Only the contributor who submitted this bounty can dispute it.');
     }
+    if (
+      options?.repo !== undefined &&
+      options.repo.trim().toLowerCase() !== bounty.repo.trim().toLowerCase()
+    ) {
+      throw new Error('Repository identity does not match the bounty repository.');
+    }
+    if (bounty.submissionUrl) {
+      let submissionRepo: string | undefined;
+      try {
+        submissionRepo = extractGithubPrRepo(bounty.submissionUrl);
+      } catch {
+        submissionRepo = undefined;
+      }
+      if (submissionRepo && submissionRepo.toLowerCase() !== bounty.repo.trim().toLowerCase()) {
+        throw new Error('Submission repository does not match the bounty repository.');
+      }
+    }
+
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      throw new Error('Reason is required.');
+    }
+    if (trimmedReason.length > 500) {
+      throw new Error('Reason must be at most 500 characters.');
+    }
 
     const now = nowInSeconds();
+    if (now > bounty.deadlineAt) {
+      throw new Error('Dispute window has expired for this bounty.');
+    }
     const updated: BountyRecord = {
       ...bounty,
       status: 'disputed',
       disputedAt: now,
-      disputeReason: reason,
+      disputeReason: trimmedReason,
       version: bounty.version + 1,
       events: [
         ...bounty.events,
@@ -1742,7 +1786,7 @@ export async function disputeBounty(
           type: 'disputed',
           timestamp: now,
           actor: contributor,
-          details: { reason },
+          details: { reason: trimmedReason },
         },
       ],
     };
@@ -1756,7 +1800,7 @@ export async function disputeBounty(
         transition: 'dispute',
         actor: contributor,
         metadata: {
-          reason,
+          reason: trimmedReason,
         },
       },
     ]);
@@ -1773,7 +1817,7 @@ export async function disputeBounty(
     sendNotification(recipients, 'bounty_disputed', {
       bountyId: id,
       contributor,
-      reason,
+      reason: trimmedReason,
       disputedAt: now,
     }).catch((err) =>
       logStructured('warn', 'notification_failed', {

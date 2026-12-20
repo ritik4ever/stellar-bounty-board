@@ -215,6 +215,16 @@ export const disputeBountySchema = z
         example: 'The submitted solution was not reviewed within the agreed timeframe.',
         description: 'Reason for disputing the bounty (1–500 chars).',
       }),
+    repo: z
+      .string()
+      .trim()
+      .regex(REPO_REGEX, 'Repo must look like owner/repository.')
+      .optional()
+      .openapi({
+        example: 'owner/repo',
+        description:
+          'Optional GitHub repository in owner/repo format; when provided, must match the bounty repository.',
+      }),
   })
   .openapi('DisputeBountyRequest');
 
