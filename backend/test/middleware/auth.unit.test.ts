@@ -63,6 +63,13 @@ describe("createBountyCreationSignatureMiddleware", () => {
   const base64Sig = maintainerKeys.sign(canonical(body)).toString("base64");
   const hexSig = maintainerKeys.sign(canonical(body)).toString("hex");
 
+  function creationHeaders(signature: string, publicKey = maintainerKeys.publicKey()) {
+    return {
+      "x-stellar-public-key": publicKey,
+      "x-stellar-signature": signature,
+    };
+  }
+
   it("calls next() without checks when NODE_ENV is test", async () => {
     process.env.NODE_ENV = "test";
     const { createBountyCreationSignatureMiddleware } = await loadAuth();
@@ -81,7 +88,7 @@ describe("createBountyCreationSignatureMiddleware", () => {
     const { createBountyCreationSignatureMiddleware } = await loadAuth();
     const { next, res } = run(
       createBountyCreationSignatureMiddleware(),
-      mockReq({ headers: { "x-stellar-signature": signature }, body }),
+      mockReq({ headers: creationHeaders(signature), body }),
     );
     expect(next).toHaveBeenCalledWith();
     expect(res.status).not.toHaveBeenCalled();
@@ -91,7 +98,13 @@ describe("createBountyCreationSignatureMiddleware", () => {
     const { createBountyCreationSignatureMiddleware } = await loadAuth();
     const { next } = run(
       createBountyCreationSignatureMiddleware(),
-      mockReq({ headers: { "x-stellar-signature": [base64Sig, "garbage"] }, body }),
+      mockReq({
+        headers: {
+          "x-stellar-public-key": maintainerKeys.publicKey(),
+          "x-stellar-signature": [base64Sig, "garbage"],
+        },
+        body,
+      }),
     );
     expect(next).toHaveBeenCalledWith();
   });
@@ -104,6 +117,16 @@ describe("createBountyCreationSignatureMiddleware", () => {
     expect(out.next).not.toHaveBeenCalled();
   });
 
+  it("returns 401 when the public key header is missing", async () => {
+    const { createBountyCreationSignatureMiddleware } = await loadAuth();
+    const out = run(
+      createBountyCreationSignatureMiddleware(),
+      mockReq({ headers: { "x-stellar-signature": base64Sig }, body }),
+    );
+    expect(out.statusCode()).toBe(401);
+    expect(out.body()).toEqual({ error: "Missing x-stellar-public-key header." });
+  });
+
   it.each([
     ["missing", undefined],
     ["non-string", 12345],
@@ -112,7 +135,10 @@ describe("createBountyCreationSignatureMiddleware", () => {
     const { createBountyCreationSignatureMiddleware } = await loadAuth();
     const out = run(
       createBountyCreationSignatureMiddleware(),
-      mockReq({ headers: { "x-stellar-signature": base64Sig }, body: { ...body, maintainer } }),
+      mockReq({
+        headers: creationHeaders(base64Sig),
+        body: { ...body, maintainer },
+      }),
     );
     expect(out.statusCode()).toBe(401);
     expect(out.body()).toEqual({ error: "Missing maintainer field required for signature verification." });
@@ -123,7 +149,7 @@ describe("createBountyCreationSignatureMiddleware", () => {
     const { createBountyCreationSignatureMiddleware } = await loadAuth();
     const out = run(
       createBountyCreationSignatureMiddleware(),
-      mockReq({ headers: { "x-stellar-signature": base64Sig }, body: undefined }),
+      mockReq({ headers: creationHeaders(base64Sig), body: undefined }),
     );
     expect(out.statusCode()).toBe(401);
   });
@@ -137,7 +163,7 @@ describe("createBountyCreationSignatureMiddleware", () => {
     const { createBountyCreationSignatureMiddleware } = await loadAuth();
     const out = run(
       createBountyCreationSignatureMiddleware(),
-      mockReq({ headers: { "x-stellar-signature": signature }, body }),
+      mockReq({ headers: creationHeaders(signature), body }),
     );
     expect(out.statusCode()).toBe(401);
     expect(out.body()).toEqual({
@@ -149,18 +175,49 @@ describe("createBountyCreationSignatureMiddleware", () => {
     const { createBountyCreationSignatureMiddleware } = await loadAuth();
     const out = run(
       createBountyCreationSignatureMiddleware(),
-      mockReq({ headers: { "x-stellar-signature": base64Sig }, body: { ...body, amount: 5000 } }),
+      mockReq({
+        headers: creationHeaders(base64Sig),
+        body: { ...body, amount: 5000 },
+      }),
     );
     expect(out.statusCode()).toBe(401);
   });
 
-  it("returns 401 (does not throw) when maintainer is not a valid Stellar key", async () => {
+  it("returns 401 when the body maintainer does not match the configured signer", async () => {
     const { createBountyCreationSignatureMiddleware } = await loadAuth();
     const out = run(
       createBountyCreationSignatureMiddleware(),
-      mockReq({ headers: { "x-stellar-signature": base64Sig }, body: { ...body, maintainer: "GNOTAKEY" } }),
+      mockReq({
+        headers: creationHeaders(base64Sig),
+        body: { ...body, maintainer: "GNOTAKEY" },
+      }),
     );
     expect(out.statusCode()).toBe(401);
+    expect(out.body()).toEqual({ error: "Request maintainer does not match signer public key." });
+  });
+
+  it("returns 401 when the public key is not configured", async () => {
+    const { createBountyCreationSignatureMiddleware } = await loadAuth();
+    const out = run(
+      createBountyCreationSignatureMiddleware(),
+      mockReq({
+        headers: creationHeaders(otherKeys.sign(canonical(body)).toString("base64"), otherKeys.publicKey()),
+        body: { ...body, maintainer: otherKeys.publicKey() },
+      }),
+    );
+    expect(out.statusCode()).toBe(401);
+    expect(out.body()).toEqual({ error: "Unauthorized Stellar public key." });
+  });
+
+  it("returns 500 when no maintainer allowlist is configured", async () => {
+    delete process.env.MAINTAINER_PUBLIC_KEY;
+    const { createBountyCreationSignatureMiddleware } = await loadAuth();
+    const out = run(
+      createBountyCreationSignatureMiddleware(),
+      mockReq({ headers: creationHeaders(base64Sig), body }),
+    );
+    expect(out.statusCode()).toBe(500);
+    expect(out.body()).toEqual({ error: "Server maintainer public key configuration is missing." });
   });
 });
 

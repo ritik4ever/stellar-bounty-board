@@ -11,7 +11,13 @@ interface IdempotencyEntry {
   createdAt: number;
 }
 
+interface PendingIdempotencyEntry {
+  promise: Promise<{ statusCode: number; body: unknown }>;
+  createdAt: number;
+}
+
 const store = new Map<string, IdempotencyEntry>();
+const pendingStore = new Map<string, PendingIdempotencyEntry>();
 
 const cleanupTimer = setInterval(() => {
   const cutoff = Date.now() - IDEMPOTENCY_TTL_MS;
@@ -40,11 +46,10 @@ cleanupTimer.unref();
  *
  * Never throws.
  *
- * Concurrency: the cache is an in-memory `Map` in this process, cleared on
- * restart and not shared across replicas. An entry is written only when the
- * response is sent, so two concurrent requests with the same key that both
- * arrive before either responds will **both** run the handler. This does not
- * replace a store-level uniqueness check.
+ * Concurrency: requests that arrive while the first response is in flight
+ * wait for and replay that response instead of running the handler again.
+ * The cache is an in-memory `Map` in this process, cleared on restart and not
+ * shared across replicas. This does not replace a store-level uniqueness check.
  *
  * @param req - Incoming request; only the `idempotency-key` header is read.
  * @param res - Response; `res.json` is wrapped on a cache miss.
@@ -71,13 +76,29 @@ export function idempotencyMiddleware(req: Request, res: Response, next: NextFun
     store.delete(trimmedKey);
   }
 
+  const pending = pendingStore.get(trimmedKey);
+  if (pending) {
+    pending.promise.then(({ statusCode, body }) => {
+      res.status(statusCode).json(body);
+    });
+    return;
+  }
+
+  let resolvePending!: (result: { statusCode: number; body: unknown }) => void;
+  const pendingPromise = new Promise<{ statusCode: number; body: unknown }>((resolve) => {
+    resolvePending = resolve;
+  });
+  pendingStore.set(trimmedKey, {
+    promise: pendingPromise,
+    createdAt: now,
+  });
+
   const originalJson = res.json.bind(res);
   res.json = function (body: unknown) {
-    store.set(trimmedKey, {
-      statusCode: res.statusCode,
-      body,
-      createdAt: now,
-    });
+    const result = { statusCode: res.statusCode, body };
+    store.set(trimmedKey, { ...result, createdAt: now });
+    pendingStore.delete(trimmedKey);
+    resolvePending(result);
     return originalJson(body);
   };
 
@@ -90,4 +111,5 @@ export function idempotencyMiddleware(req: Request, res: Response, next: NextFun
  */
 export function __resetIdempotencyStoreForTests(): void {
   store.clear();
+  pendingStore.clear();
 }

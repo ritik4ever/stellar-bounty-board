@@ -188,7 +188,7 @@ export const submitBountySchema = z
       description: 'Must match the contributor who reserved the bounty.',
     }),
 
-    submissionUrl: z.string().trim().url().openapi({
+    submissionUrl: githubPrUrlSchema.openapi({
       example: 'https://github.com/owner/repo/pull/123',
       description: 'GitHub pull request URL for the submission.',
     }),
@@ -264,6 +264,10 @@ export const maintainerActionSchema = z
   })
   .openapi('MaintainerActionRequest');
 
+export const releaseBountyBodySchema = maintainerActionSchema
+  .strict()
+  .openapi('ReleaseBountyRequest');
+
 /**
  * Request body for `POST /api/bounties/:id/refund` (Issue #1925).
  *
@@ -309,6 +313,7 @@ export const releaseBountySchema = z
         description: 'Optional transaction hash for the release action (64-char hex).',
       }),
   })
+  .strict()
   .openapi('ReleaseBountyRequest');
 
 /** Request body for updating maintainer notes (0–2000 chars after trimming; an empty string is allowed). */

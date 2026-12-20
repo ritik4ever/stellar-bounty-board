@@ -14,6 +14,7 @@ import {
   openIssueSchema,
   bountyIdSchema,
   reserveBountySchema,
+  releaseBountyBodySchema,
   resolveDisputeBountySchema,
   submitBountySchema,
   updateNotesSchema,
@@ -30,6 +31,7 @@ registry.register("BountyAuditLogPagination", bountyAuditLogPaginationSchema);
 registry.register("BountyAuditLogListResponse", bountyAuditLogListResponseSchema);
 registry.register("CreateBountyRequest", createBountySchema);
 registry.register("ReserveBountyRequest", reserveBountySchema);
+registry.register("ReleaseBountyRequest", releaseBountyBodySchema);
 registry.register("SubmitBountyRequest", submitBountySchema);
 registry.register("MaintainerActionRequest", maintainerActionSchema);
 registry.register("RefundBountyRequest", refundBountyBodySchema);
@@ -112,8 +114,14 @@ registry.registerPath({
     "An optional `Idempotency-Key` header replays the original response for retries made with the same key.",
   request: {
     headers: z.object({
+      "x-stellar-public-key": z.string().openapi({
+        description: "Allowlisted Stellar maintainer public key; must match body.maintainer.",
+      }),
+      "x-stellar-signature": z.string().openapi({
+        description: "Signature of the canonical repository, issue, amount, token, and deadline payload.",
+      }),
       "Idempotency-Key": z.string().optional().openapi({
-        description: "Optional key used to replay the original response for repeated requests.",
+        description: "Optional key used to replay an identical request from the same maintainer.",
       }),
     }),
   },
@@ -347,9 +355,10 @@ registry.registerPath({
   summary: "Create a bounty",
   description:
     "Creates a new open bounty and persists it. " +
+    "Requires an allowlisted Stellar maintainer key, matching `x-stellar-public-key`, `body.maintainer`, and a signature over the repository, issue number, amount, token symbol, and deadline. " +
     "Rate-limited to **5 requests per IP per minute**. " +
     "The `deadlineAt` timestamp is computed as `now + deadlineDays * 86400`. " +
-    "An optional `Idempotency-Key` header replays the original response for retries made with the same key, so a client retrying after a timeout does not create a duplicate bounty. " +
+    "An optional `Idempotency-Key` header replays the original response for an identical request from the same maintainer; reusing the key with a different request returns 422. " +
     "If an active bounty already links the same `repo` + `issueNumber` under a different `tokenSymbol`, the request is rejected with `409` (`BOUNTY_ISSUE_TOKEN_CONFLICT`) and the response names the existing bounty and its funding token/amount, preserving one traceable funding state per linked issue. Same-token duplicates, and re-creation after the existing bounty reaches a terminal status, remain allowed.",
   request: {
     headers: z.object({
@@ -362,9 +371,12 @@ registry.registerPath({
   responses: {
     201: bountyDataResponse("Bounty created successfully."),
     400: errorResponse("Validation failed — see `error` field for details."),
+    401: errorResponse("Maintainer signature is missing, invalid, or not authorized."),
     409: errorResponse(
       "An active bounty already links this repo+issue under a different token (`BOUNTY_ISSUE_TOKEN_CONFLICT`); `existingBounty` identifies it and its funding state."
     ),
+    500: errorResponse("Server maintainer public key configuration is missing."),
+    422: errorResponse("Idempotency-Key was already used with a different request."),
   },
 });
 
@@ -376,13 +388,21 @@ registry.registerPath({
   description:
     "Assigns a contributor to an `open` bounty, transitioning its status to `reserved`. " +
     "Only one contributor can hold a reservation at a time. " +
+    "Reuse the same `Idempotency-Key` for retries; successful reservations and unknown outcomes are replayed instead of re-executing the transition. " +
+    "Retries are bounded at three execution attempts. " +
     "Rate-limited to **10 requests per IP per minute**.",
   request: {
     params: z.object({ id: bountyIdSchema }),
+    headers: z.object({
+      "Idempotency-Key": z.string().optional().openapi({
+        description: "Optional key used to replay the reservation outcome for retries.",
+      }),
+    }),
     body: jsonBody(reserveBountySchema),
   },
   responses: {
     200: bountyDataResponse("Bounty successfully reserved."),
+    503: errorResponse("The reserve outcome remains unknown after the bounded retry attempts."),
     400: errorResponse(
       "Bounty not found, not open, or request input is invalid (`BOUNTY_RESERVE_INVALID_INPUT`)."
     ),
@@ -397,6 +417,9 @@ registry.registerPath({
   description:
     "Transitions a `reserved` bounty to `submitted` by attaching a submission URL. " +
     "The `contributor` field must exactly match the address that reserved the bounty. " +
+    "The submission URL must be an exact GitHub PR URL and belong to the bounty repository; " +
+    "malformed or mismatched URLs do not change bounty state. Reusing an `Idempotency-Key` " +
+    "replays the original successful submit response, while reusing it with a different body returns 422. " +
     "Rate-limited to **5 requests per IP per minute**.",
   request: {
     params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),
@@ -414,16 +437,28 @@ registry.registerPath({
   tags: ["Bounties"],
   summary: "Release payment for a bounty",
   description:
-    "Transitions a `submitted` bounty to `released`, indicating payment has been sent. " +
+    "Transitions a `submitted` bounty to `released`. This endpoint is status-gated, not deadline-gated: " +
+    "a submitted bounty may be released at or after its deadline. The response preserves the bounty's " +
+    "stored contributor as the payout recipient; the request cannot override that address. " +
     "Only the maintainer address recorded on the bounty may call this endpoint. " +
-    "Rate-limited to **5 requests per IP per minute**.",
+    "The body must contain only `maintainer` and optional `transactionHash`; unknown fields are rejected. " +
+    "A repeated request with the same idempotency key replays the original response; reusing that key " +
+    "with a different request returns 422. " +
+    "Rate-limited to **10 requests per IP per minute by default**; the ceiling is configurable.",
   request: {
     params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),
-    body: jsonBody(maintainerActionSchema),
+    body: jsonBody(releaseBountyBodySchema),
   },
   responses: {
-    200: bountyDataResponse("Payment released."),
-    400: errorResponse("Bounty not found, not submitted, maintainer mismatch, or validation failed."),
+    200: bountyDataResponse(
+      "Release recorded. The returned bounty remains assigned to its stored contributor."
+    ),
+    400: errorResponse(
+      "Invalid request, bounty not found, bounty not submitted, or maintainer does not match."
+    ),
+    401: errorResponse("Maintainer signature is missing, invalid, or unauthorized."),
+    422: errorResponse("Idempotency-Key was already used with a different request."),
+    429: errorResponse("Release rate limit exceeded."),
   },
 });
 

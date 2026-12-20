@@ -10,6 +10,11 @@ import {
   __resetIdempotencyStoreForTests,
 } from '../src/middleware/idempotency';
 import { CONTRIBUTOR, MAINTAINER, validCreateBody } from './fixtures';
+import {
+  IdempotencyOutcomeUnknownError,
+  resetIdempotencyStore,
+  runIdempotent,
+} from '../src/idempotency';
 
 let storeFile: string;
 
@@ -88,6 +93,48 @@ describe('idempotency middleware', () => {
 
     expect(first.body).toEqual({ result: 10, processed: true });
     expect(second.body).toEqual({ result: 20, processed: true });
+  });
+
+  it('coalesces concurrent requests with the same key', async () => {
+    const app = express();
+    app.use(express.json());
+    let handlerCalls = 0;
+    let releaseHandler!: () => void;
+    const handlerGate = new Promise<void>((resolve) => {
+      releaseHandler = resolve;
+    });
+
+    app.post('/test', idempotencyMiddleware, async (_req, res) => {
+      handlerCalls += 1;
+      await handlerGate;
+      res.json({ handlerCalls });
+    });
+
+    const first = request(app)
+      .post('/test')
+      .set('Idempotency-Key', 'concurrent-key')
+      .send({ counter: 1 })
+      .then((response) => response);
+
+    await vi.waitFor(() => {
+      expect(handlerCalls).toBe(1);
+    });
+
+    const second = request(app)
+      .post('/test')
+      .set('Idempotency-Key', 'concurrent-key')
+      .send({ counter: 2 })
+      .then((response) => response);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(handlerCalls).toBe(1);
+
+    releaseHandler();
+    const [firstResponse, secondResponse] = await Promise.all([first, second]);
+
+    expect(firstResponse.body).toEqual({ handlerCalls: 1 });
+    expect(secondResponse.body).toEqual(firstResponse.body);
+    expect(handlerCalls).toBe(1);
   });
 
   it('passes through when no Idempotency-Key is set', async () => {
@@ -265,6 +312,47 @@ describe('idempotency middleware', () => {
   });
 });
 
+describe('runIdempotent bounded execution', () => {
+  beforeEach(() => resetIdempotencyStore());
+
+  it('bounds retries and surfaces an unknown outcome after three failures', async () => {
+    const exec = vi.fn(async () => {
+      throw new Error('temporary persistence failure');
+    });
+
+    await expect(runIdempotent('reserve:BNT-1:key', 'contributor', exec)).rejects.toThrow(
+      'temporary persistence failure',
+    );
+    await expect(runIdempotent('reserve:BNT-1:key', 'contributor', exec)).rejects.toThrow(
+      'temporary persistence failure',
+    );
+    await expect(runIdempotent('reserve:BNT-1:key', 'contributor', exec)).rejects.toBeInstanceOf(
+      IdempotencyOutcomeUnknownError,
+    );
+
+    const replay = await runIdempotent('reserve:BNT-1:key', 'contributor', exec);
+    expect(replay.replayed).toBe(true);
+    expect(replay.result.status).toBe(503);
+    expect(replay.result.body).toMatchObject({ error: 'OUTCOME_UNKNOWN' });
+    expect(exec).toHaveBeenCalledTimes(3);
+  });
+
+  it('replays a successful result and does not execute the effect again', async () => {
+    const exec = vi.fn(async () => ({
+      status: 200,
+      body: { data: { id: 'BNT-1', status: 'reserved' } },
+    }));
+
+    const first = await runIdempotent('reserve:BNT-1:key-2', 'contributor', exec);
+    const replay = await runIdempotent('reserve:BNT-1:key-2', 'contributor', exec);
+
+    expect(first.replayed).toBe(false);
+    expect(replay.replayed).toBe(true);
+    expect(replay.result).toEqual(first.result);
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('POST /api/bounties idempotency (#1194)', () => {
   let storeFile: string;
 
@@ -292,7 +380,7 @@ describe('POST /api/bounties idempotency (#1194)', () => {
     return app;
   }
 
-  it('replays the original response and does not re-execute the create for a repeated key', async () => {
+  it('replays the original response for the same authorized create request', async () => {
     const app = await getApp();
     const key = `create-replay-${randomUUID()}`;
 
@@ -302,15 +390,36 @@ describe('POST /api/bounties idempotency (#1194)', () => {
       .send(validCreateBody)
       .expect(201);
 
-    // Second call carries a different body; the cached response must still win.
     const second = await request(app)
       .post('/api/bounties')
       .set('Idempotency-Key', key)
-      .send({ ...validCreateBody, issueNumber: 1234, title: 'A different bounty entirely' })
+      .send(validCreateBody)
       .expect(201);
 
     expect(second.body).toEqual(first.body);
     expect(second.body.data.id).toBe(first.body.data.id);
+    expect(second.headers['idempotent-replayed']).toBe('true');
+  });
+
+  it('rejects reuse of a key for a different create payload', async () => {
+    const app = await getApp();
+    const key = `create-key-reuse-${randomUUID()}`;
+
+    await request(app)
+      .post('/api/bounties')
+      .set('Idempotency-Key', key)
+      .send(validCreateBody)
+      .expect(201);
+
+    await request(app)
+      .post('/api/bounties')
+      .set('Idempotency-Key', key)
+      .send({ ...validCreateBody, tokenSymbol: 'USDC' })
+      .expect(422);
+
+    const list = await request(app).get('/api/bounties').expect(200);
+    expect(list.body.total).toBe(1);
+    expect(list.body.data[0].tokenSymbol).toBe('XLM');
   });
 
   it('produces exactly one effect from a duplicated request', async () => {
@@ -360,6 +469,28 @@ describe('POST /api/bounties idempotency (#1194)', () => {
 
     const list = await request(app).get('/api/bounties').expect(200);
     expect(list.body.total).toBe(2);
+  });
+
+  it('rejects a same-issue bounty in a different token with 409 even when keys differ (#1820)', async () => {
+    const app = await getApp();
+
+    const xlm = await request(app)
+      .post('/api/bounties')
+      .set('Idempotency-Key', `create-xlm-${randomUUID()}`)
+      .send(validCreateBody)
+      .expect(201);
+
+    const usdc = await request(app)
+      .post('/api/bounties')
+      .set('Idempotency-Key', `create-usdc-${randomUUID()}`)
+      .send({ ...validCreateBody, tokenSymbol: 'USDC' })
+      .expect(409);
+
+    expect(usdc.body.code).toBe('BOUNTY_ISSUE_TOKEN_CONFLICT');
+    expect(usdc.body.existingBounty.id).toBe(xlm.body.data.id);
+
+    const list = await request(app).get('/api/bounties').expect(200);
+    expect(list.body.total).toBe(1);
   });
 
   it('creates a new bounty when no idempotency key is supplied', async () => {

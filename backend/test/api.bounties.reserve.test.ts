@@ -7,7 +7,7 @@ import { reserveBountyRequestSchema } from '../src/validation/schemas';
 describe('POST /api/bounties/:id/reserve — integration test', () => {
   it('rejects non-existent bounty with 404', async () => {
     const res = await request(app)
-      .post('/api/bounties/NONEXISTENT/reserve')
+      .post('/api/bounties/BNT-9999/reserve')
       .send({ contributor: 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF' });
     expect(res.status).toBe(404);
   });

@@ -53,6 +53,7 @@ import {
   extendDeadlineSchema,
   resolveDisputeBountySchema,
   maintainerActionSchema,
+  releaseBountyBodySchema,
   refundBountyBodySchema,
   bulkActionSchema,
   reserveBountyRequestSchema,
@@ -76,7 +77,11 @@ import {
   createStellarSignatureAuthMiddleware,
 } from './middleware/auth';
 import { idempotencyMiddleware } from './middleware/idempotency';
-import { IdempotencyKeyReuseError, runIdempotent } from './idempotency';
+import {
+  IdempotencyKeyReuseError,
+  IdempotencyOutcomeUnknownError,
+  runIdempotent,
+} from './idempotency';
 import { requireJsonContentType } from './middleware/contentType';
 import { enforceBodyLimit, DEFAULT_BODY_LIMIT } from './middleware/bodyLimit';
 import { maintainerLimiter } from './middleware/maintainerLimiter';
@@ -1321,7 +1326,6 @@ app.post(
   createBountyLimiter,
   enforceBodyLimit(DEFAULT_BODY_LIMIT),
   requireJsonContentType,
-  idempotencyMiddleware,
   maintainerLimiter,
   createBountyCreationSignatureMiddleware(),
   (req: Request, res: Response, next: NextFunction) => {
@@ -1342,11 +1346,39 @@ app.post(
     }
 
     try {
-      const bounty = await createBounty(req.body, {
-        rejectDuplicateIssueWithDistinctToken: true,
+      const rawKey = req.headers['idempotency-key'];
+      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
+      const execute = async () => ({
+        status: 201,
+        body: {
+          data: await createBounty(req.body, {
+            rejectDuplicateIssueWithDistinctToken: true,
+          }),
+        },
       });
-      res.status(201).json({ data: bounty });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      const signer = req.signerPublicKey ?? req.body.maintainer;
+      const { result, replayed } = await runIdempotent(
+        `create:${signer}:${key}`,
+        JSON.stringify(req.body),
+        execute
+      );
+
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
       sendError(res, req, error);
     }
   }
@@ -1379,10 +1411,10 @@ app.post(
     next();
   },
   async (req: Request, res: Response) => {
+    const rawKey = req.headers['idempotency-key'];
+    const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
     try {
       const id = parseId(req.params.id);
-      const rawKey = req.headers['idempotency-key'];
-      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
       const rawRequestId = req.headers['x-request-id'];
       const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
       const rawDeliveryId = req.headers['x-github-delivery'];
@@ -1421,6 +1453,38 @@ app.post(
         jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
         return;
       }
+      if (error instanceof IdempotencyOutcomeUnknownError) {
+        res.status(503).json({
+          error: 'OUTCOME_UNKNOWN',
+          message: 'The reserve operation outcome could not be confirmed after 3 attempts.',
+          requestId: req.requestId,
+        });
+        return;
+      }
+
+      // Cache invalidation, notification, or response-path failures can occur
+      // after the bounty transition was durably persisted. If this retry's
+      // idempotency key is associated with the exact persisted reservation,
+      // replay it rather than executing a second transition.
+      if (key) {
+        try {
+          const persisted = listBounties().find((bounty) => bounty.id === parseId(req.params.id));
+          if (
+            persisted?.status === 'reserved' &&
+            persisted.contributor === req.body.contributor
+          ) {
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(200).json({ data: persisted });
+            return;
+          }
+        } catch {
+          // Preserve the original error when outcome recovery cannot read the store.
+        }
+      }
+      if (error instanceof Error && error.message === 'Bounty not found.') {
+        jsonError(res, req, 404, error.message);
+        return;
+      }
       sendError(res, req, error);
     }
   }
@@ -1430,19 +1494,54 @@ app.post(
   '/api/bounties/:id/submit',
   submitLimiter,
   requireJsonContentType,
-  idempotencyMiddleware,
   validateBody(submitBountySchema),
   async (req: Request, res: Response) => {
     try {
-      const bounty = await submitBounty(
-        parseId(req.params.id),
-        req.body.contributor,
-        req.body.submissionUrl,
-        req.body.notes
+      const id = parseId(req.params.id);
+      const rawKey = req.headers['idempotency-key'];
+      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
+      const rawRequestId = req.headers['x-request-id'];
+      const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
+      const rawDeliveryId = req.headers['x-github-delivery'];
+      const deliveryRef = (Array.isArray(rawDeliveryId) ? rawDeliveryId[0] : rawDeliveryId)?.trim();
+      const eventRef = key || requestId || (typeof req.id === 'string' ? req.id : undefined);
+
+      const execute = async () => ({
+        status: 200,
+        body: {
+          data: await submitBounty(
+            id,
+            req.body.contributor,
+            req.body.submissionUrl,
+            req.body.notes,
+            { eventRef, deliveryRef }
+          ),
+        },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      // Scope the key to this route and bounty, and fingerprint the complete
+      // submit payload so an accidental key reuse cannot replay a different PR.
+      const { result, replayed } = await runIdempotent(
+        `submit:${id}:${key}`,
+        JSON.stringify([req.body.contributor, req.body.submissionUrl, req.body.notes ?? null]),
+        execute
       );
 
-      res.json({ data: bounty });
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
       sendError(res, req, error);
     }
   }
@@ -1457,13 +1556,14 @@ app.post(
  */
 const releaseBountyParamsSchema = z.object({ id: bountyIdSchema }).strict();
 const releaseBountyQuerySchema = z.object({}).strict();
-const releaseBountyBodySchema = maintainerActionSchema;
 
-const releaseBountyRequestSchema = z.object({
-  params: releaseBountyParamsSchema,
-  query: releaseBountyQuerySchema,
-  body: releaseBountyBodySchema,
-});
+const releaseBountyRequestSchema = z
+  .object({
+    params: releaseBountyParamsSchema,
+    query: releaseBountyQuerySchema,
+    body: releaseBountyBodySchema,
+  })
+  .strict();
 
 /**
  * Request for `POST /api/bounties/:id/refund`.
