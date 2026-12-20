@@ -15,7 +15,7 @@
     {
       "files": ["src/**/*.ts"],
       "rules": {
-        "no-console": ["error", { "allow": ["warn", "error"] }]
+        "no-console": "error"
       }
     },
     {

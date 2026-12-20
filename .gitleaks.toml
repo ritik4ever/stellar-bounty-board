@@ -5,6 +5,13 @@ title = "Stellar Bounty Board gitleaks config"
 # intentionally commit a real secret, the action should fail.
 
 [allowlist]
-description = "Env example placeholders and test fixtures"
-regexes = ['''your_github_webhook_secret_here|example|EXAMPLE|dummy''']
-paths = ['test/', 'docs/', '\.md$', 'backend/worker/']
+description = "Global allowlist for env example placeholders, test fixtures and docs"
+regexes = [
+    '''your_github_webhook_secret_here|example|EXAMPLE|dummy'''
+]
+paths = [
+    '''test/.*''',
+    '''docs/.*''',
+    '''.*\.md$''',
+    '''backend/worker/.*'''
+]

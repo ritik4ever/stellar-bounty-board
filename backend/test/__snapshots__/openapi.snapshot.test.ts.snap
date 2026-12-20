@@ -180,14 +180,6 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
             "example": 100,
             "type": "number",
           },
-          "archived": {
-            "description": "When true, the bounty has been archived and is excluded from active listings.",
-            "type": "boolean",
-          },
-          "archivedAt": {
-            "description": "Unix timestamp in seconds of when the bounty was archived.",
-            "type": "number",
-          },
           "canceledAt": {
             "description": "Unix timestamp (seconds) when an open bounty was canceled by the maintainer.",
             "example": 1710007200,
@@ -212,12 +204,10 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
             "type": "number",
           },
           "disputeReason": {
-            "example": "Maintainer did not review on time.",
             "type": "string",
           },
           "disputedAt": {
-            "description": "Unix timestamp in seconds of when the bounty was disputed.",
-            "example": 1710007200,
+            "example": 1710010800,
             "type": "number",
           },
           "events": {
@@ -271,10 +261,6 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
               "type": "string",
             },
             "type": "array",
-          },
-          "lastDisputeAlertAt": {
-            "description": "Unix timestamp in seconds of the last admin alert sent for this stuck dispute.",
-            "type": "number",
           },
           "maintainer": {
             "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
@@ -607,13 +593,10 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
       "HealthResponse": {
         "properties": {
           "service": {
-            "example": "stellar-bounty-board-api",
+            "example": "stellar-bounty-board-backend",
             "type": "string",
           },
           "status": {
-            "enum": [
-              "ok",
-            ],
             "example": "ok",
             "type": "string",
           },
@@ -776,7 +759,48 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
         ],
         "type": "object",
       },
+      "RefundBountyRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MaintainerActionRequest",
+          },
+          {
+            "additionalProperties": false,
+            "default": undefined,
+            "properties": {
+              "expectedVersion": {
+                "description": "Optional version read by the client. A mismatch is rejected with 409 and the current version.",
+                "example": 2,
+                "exclusiveMinimum": 0,
+                "type": "integer",
+              },
+            },
+            "type": "object",
+          },
+        ],
+      },
+      "ReleaseBountyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "maintainer": {
+            "description": "Must match the maintainer address on the bounty.",
+            "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+            "type": "string",
+          },
+          "transactionHash": {
+            "description": "Optional transaction hash for the release/refund action (64-char hex).",
+            "example": "0000000000000000000000000000000000000000000000000000000000000000",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "type": "string",
+          },
+        },
+        "required": [
+          "maintainer",
+        ],
+        "type": "object",
+      },
       "ReserveBountyRequest": {
+        "additionalProperties": false,
         "properties": {
           "contributor": {
             "description": "Stellar public key of the contributor reserving the bounty.",
@@ -784,8 +808,9 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
             "type": "string",
           },
           "expectedVersion": {
-            "description": "Optional version number for race condition prevention. If provided, must match current bounty version.",
+            "description": "Optional positive version number for race condition prevention. If provided, must match current bounty version.",
             "example": 1,
+            "exclusiveMinimum": 0,
             "type": "integer",
           },
         },
@@ -986,15 +1011,50 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties": {
       "get": {
-        "description": "Returns bounty records sorted by \`createdAt\` descending by default, with optional maintainer/status/token filters and sort parameters. Bounties whose deadline has passed are automatically transitioned to \`expired\` before the list is returned.",
+        "description": "Returns bounty records sorted by \`createdAt\` descending by default, with optional maintainer/status/token filters and sort parameters. Bounties whose deadline has passed are automatically transitioned to \`expired\` before the list is returned. An optional \`Idempotency-Key\` header replays the original response for retries made with the same key.",
         "parameters": [
           {
             "in": "query",
             "name": "q",
             "required": false,
             "schema": {
-              "description": "Case-insensitive substring filter applied to title, summary, and labels.",
+              "description": "Case-insensitive substring filter applied to bounty title, summary, repository, status, and labels.",
               "type": "string",
+            },
+          },
+          {
+            "in": "query",
+            "name": "repo",
+            "required": false,
+            "schema": {
+              "description": "Exact repository filter (owner/repo).",
+              "type": "string",
+            },
+          },
+          {
+            "in": "query",
+            "name": "minReward",
+            "required": false,
+            "schema": {
+              "description": "Minimum bounty amount.",
+              "minimum": 0,
+              "type": [
+                "number",
+                "null",
+              ],
+            },
+          },
+          {
+            "in": "query",
+            "name": "maxReward",
+            "required": false,
+            "schema": {
+              "description": "Maximum bounty amount.",
+              "minimum": 0,
+              "type": [
+                "number",
+                "null",
+              ],
             },
           },
           {
@@ -1067,7 +1127,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             "required": false,
             "schema": {
               "description": "Filter bounties with deadline before this ISO 8601 date string.",
-              "example": "2026-08-30T12:00:00.000Z",
+              "example": "2026-12-31T23:59:59.000Z",
               "type": "string",
             },
           },
@@ -1077,7 +1137,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             "required": false,
             "schema": {
               "description": "Filter bounties with deadline after this ISO 8601 date string.",
-              "example": "2026-07-31T12:00:00.000Z",
+              "example": "2026-01-01T00:00:00.000Z",
               "type": "string",
             },
           },
@@ -1096,10 +1156,30 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             "name": "pageSize",
             "required": false,
             "schema": {
+              "description": "Legacy alias for limit (max 100, default 20).",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
               "description": "Number of items per page (max 100, default 20).",
               "maximum": 100,
               "minimum": 1,
               "type": "integer",
+            },
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "description": "Optional key used to replay the original response for repeated requests.",
+              "type": "string",
             },
           },
         ],
@@ -1115,15 +1195,31 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                       },
                       "type": "array",
                     },
+                    "hasMore": {
+                      "type": "boolean",
+                    },
+                    "page": {
+                      "type": "integer",
+                    },
+                    "pageSize": {
+                      "type": "integer",
+                    },
+                    "total": {
+                      "type": "integer",
+                    },
                   },
                   "required": [
                     "data",
+                    "total",
+                    "page",
+                    "pageSize",
+                    "hasMore",
                   ],
                   "type": "object",
                 },
               },
             },
-            "description": "Array of all bounty records.",
+            "description": "Paginated bounty records and total filtered count.",
           },
           "400": {
             "content": {
@@ -1142,7 +1238,18 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
         ],
       },
       "post": {
-        "description": "Creates a new open bounty and persists it. Rate-limited to **5 requests per IP per minute**. The \`deadlineAt\` timestamp is computed as \`now + deadlineDays * 86400\`.",
+        "description": "Creates a new open bounty and persists it. Requires an allowlisted Stellar maintainer key, matching \`x-stellar-public-key\`, \`body.maintainer\`, and a signature over the repository, issue number, amount, token symbol, and deadline. Rate-limited to **5 requests per IP per minute**. The \`deadlineAt\` timestamp is computed as \`now + deadlineDays * 86400\`. An optional \`Idempotency-Key\` header replays the original response for an identical request from the same maintainer; reusing the key with a different request returns 422.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "description": "Optional key used to replay the original response for repeated requests.",
+              "type": "string",
+            },
+          },
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1181,6 +1288,36 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
               },
             },
             "description": "Validation failed — see \`error\` field for details.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Maintainer signature is missing, invalid, or not authorized.",
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Idempotency-Key was already used with a different request.",
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Server maintainer public key configuration is missing.",
           },
         },
         "summary": "Create a bounty",
@@ -1311,7 +1448,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/:id/refund": {
       "post": {
-        "description": "Transitions an \`open\` or \`reserved\` bounty to \`refunded\`. Cannot be called on \`submitted\`, \`released\`, or already \`refunded\` bounties. Only the maintainer address recorded on the bounty may call this endpoint. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions an \`open\` or \`reserved\` bounty to \`refunded\`. Cannot be called on \`submitted\`, \`released\`, or already \`refunded\` bounties. Only the maintainer address recorded on the bounty may call this endpoint. Send the version you read in \`expectedVersion\` to make a race with a reservation arrive as a defined \`409\` instead of a silent overwrite. Rate-limited to **5 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",
@@ -1327,7 +1464,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MaintainerActionRequest",
+                "$ref": "#/components/schemas/RefundBountyRequest",
               },
             },
           },
@@ -1362,6 +1499,16 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             },
             "description": "Bounty not found, already finalised, maintainer mismatch, or validation failed.",
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "\`expectedVersion\` no longer matches the stored bounty; the response carries the current version and status.",
+          },
         },
         "summary": "Refund a bounty",
         "tags": [
@@ -1369,30 +1516,129 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
         ],
       },
     },
-    "/api/bounties/:id/resolve-dispute": {
+    "/api/bounties/import": {
       "post": {
-        "description": "Resolves a \`disputed\` bounty in favor of either the contributor (\`release: true\`) or the maintainer (\`release: false\`). Only callable once the dispute window has elapsed. Rate-limited to **5 requests per IP per minute**.",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "example": "BNT-0001",
-              "type": "string",
-            },
-          },
-        ],
+        "description": "Admin-only CSV import. Validation failures are reported per data row.",
         "requestBody": {
           "content": {
-            "application/json": {
+            "text/csv": {
               "schema": {
-                "$ref": "#/components/schemas/ResolveDisputeBountyRequest",
+                "type": "string",
               },
             },
           },
           "required": true,
         },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "created": {
+                      "type": "integer",
+                    },
+                    "data": {
+                      "items": {
+                        "properties": {
+                          "errors": {
+                            "items": {
+                              "type": "string",
+                            },
+                            "type": "array",
+                          },
+                          "id": {
+                            "type": "string",
+                          },
+                          "row": {
+                            "type": "integer",
+                          },
+                        },
+                        "required": [
+                          "row",
+                        ],
+                        "type": "object",
+                      },
+                      "type": "array",
+                    },
+                    "failed": {
+                      "type": "integer",
+                    },
+                    "total": {
+                      "type": "integer",
+                    },
+                  },
+                  "required": [
+                    "data",
+                    "created",
+                    "failed",
+                    "total",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Import summary.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Admin authentication required.",
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "A CSV content type is required.",
+          },
+        },
+        "summary": "Import bounties from CSV",
+        "tags": [
+          "Admin",
+        ],
+      },
+    },
+    "/api/bounties/search": {
+      "get": {
+        "description": "Free-text search across title, repository, and description, ranked in that order.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string",
+            },
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1400,17 +1646,36 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 "schema": {
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/BountyRecord",
+                      "items": {
+                        "$ref": "#/components/schemas/BountyRecord",
+                      },
+                      "type": "array",
+                    },
+                    "hasMore": {
+                      "type": "boolean",
+                    },
+                    "page": {
+                      "type": "integer",
+                    },
+                    "pageSize": {
+                      "type": "integer",
+                    },
+                    "total": {
+                      "type": "integer",
                     },
                   },
                   "required": [
                     "data",
+                    "total",
+                    "page",
+                    "pageSize",
+                    "hasMore",
                   ],
                   "type": "object",
                 },
               },
             },
-            "description": "Dispute resolved.",
+            "description": "Ranked, paginated search results.",
           },
           "400": {
             "content": {
@@ -1420,10 +1685,10 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 },
               },
             },
-            "description": "Bounty not found, not disputed, dispute window not elapsed, or validation failed.",
+            "description": "Invalid pagination parameters.",
           },
         },
-        "summary": "Resolve a bounty dispute",
+        "summary": "Search bounties",
         "tags": [
           "Bounties",
         ],
@@ -1506,7 +1771,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/release": {
       "post": {
-        "description": "Transitions a \`submitted\` bounty to \`released\`, indicating payment has been sent. Only the maintainer address recorded on the bounty may call this endpoint. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions a \`submitted\` bounty to \`released\`. This endpoint is status-gated, not deadline-gated: a submitted bounty may be released at or after its deadline. The response preserves the bounty's stored contributor as the payout recipient; the request cannot override that address. Only the maintainer address recorded on the bounty may call this endpoint. The body must contain only \`maintainer\` and optional \`transactionHash\`; unknown fields are rejected. A repeated request with the same idempotency key replays the original response; reusing that key with a different request returns 422. Rate-limited to **10 requests per IP per minute by default**; the ceiling is configurable.",
         "parameters": [
           {
             "in": "path",
@@ -1522,7 +1787,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MaintainerActionRequest",
+                "$ref": "#/components/schemas/ReleaseBountyRequest",
               },
             },
           },
@@ -1545,7 +1810,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 },
               },
             },
-            "description": "Payment released.",
+            "description": "Release recorded. The returned bounty remains assigned to its stored contributor.",
           },
           "400": {
             "content": {
@@ -1555,7 +1820,37 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 },
               },
             },
-            "description": "Bounty not found, not submitted, maintainer mismatch, or validation failed.",
+            "description": "Invalid request, bounty not found, bounty not submitted, or maintainer does not match.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Maintainer signature is missing, invalid, or unauthorized.",
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Idempotency-Key was already used with a different request.",
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Release rate limit exceeded.",
           },
         },
         "summary": "Release payment for a bounty",
@@ -1566,7 +1861,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/reserve": {
       "post": {
-        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Rate-limited to **10 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",
@@ -1574,6 +1869,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             "required": true,
             "schema": {
               "example": "BNT-0001",
+              "minLength": 1,
               "type": "string",
             },
           },
@@ -1615,10 +1911,69 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 },
               },
             },
-            "description": "Bounty not found, not open, or validation failed.",
+            "description": "Bounty not found, not open, or request input is invalid (\`BOUNTY_RESERVE_INVALID_INPUT\`).",
           },
         },
         "summary": "Reserve a bounty",
+        "tags": [
+          "Bounties",
+        ],
+      },
+    },
+    "/api/bounties/{id}/resolve-dispute": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "example": "BNT-0001",
+              "type": "string",
+            },
+          },
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveDisputeBountyRequest",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/BountyRecord",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Dispute resolved.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Bounty is not disputed or the resolution is invalid.",
+          },
+        },
+        "summary": "Resolve a bounty dispute",
         "tags": [
           "Bounties",
         ],
@@ -1684,6 +2039,68 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
         ],
       },
     },
+    "/api/bounty-templates": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "properties": {
+                          "amount": {
+                            "type": "number",
+                          },
+                          "deadlineDays": {
+                            "type": "integer",
+                          },
+                          "id": {
+                            "type": "string",
+                          },
+                          "labels": {
+                            "items": {
+                              "type": "string",
+                            },
+                            "type": "array",
+                          },
+                          "name": {
+                            "type": "string",
+                          },
+                          "tokenSymbol": {
+                            "type": "string",
+                          },
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "amount",
+                          "labels",
+                          "deadlineDays",
+                          "tokenSymbol",
+                        ],
+                        "type": "object",
+                      },
+                      "type": "array",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Available bounty presets.",
+          },
+        },
+        "summary": "List bounty templates",
+        "tags": [
+          "Bounties",
+        ],
+      },
+    },
     "/api/config": {
       "get": {
         "description": "Returns non-sensitive runtime values that the frontend and contract-interaction layer need to stay in sync with the backend without hardcoding anything.
@@ -1731,7 +2148,36 @@ Response is cached with \`Cache-Control: public, max-age=300\` (5 min) since the
     },
     "/api/health": {
       "get": {
-        "description": "Returns the service name and current server timestamp. Use this to verify the API is reachable.",
+        "description": "Returns the service name and current server timestamp. Use this to verify the API is reachable. An optional \`Idempotency-Key\` header replays the original response for retries made with the same key.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-stellar-public-key",
+            "required": true,
+            "schema": {
+              "description": "Allowlisted Stellar maintainer public key; must match body.maintainer.",
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "x-stellar-signature",
+            "required": true,
+            "schema": {
+              "description": "Signature of the canonical repository, issue, amount, token, and deadline payload.",
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "description": "Optional key used to replay an identical request from the same maintainer.",
+              "type": "string",
+            },
+          },
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1752,7 +2198,7 @@ Response is cached with \`Cache-Control: public, max-age=300\` (5 min) since the
     },
     "/api/health/deep": {
       "get": {
-        "description": "Extended health check that verifies all external dependencies. Checks JSON store read/write, Soroban RPC reachability, contract ID configuration, and auth configuration (MAINTAINER_PUBLIC_KEY and ARBITER_ADDRESS). Excluded from rate limiting. Returns HTTP 503 when any critical component is down.",
+        "description": "Extended health check that verifies all external dependencies. Checks JSON store read/write, Soroban RPC reachability, contract ID configuration, and auth configuration (MAINTAINER_PUBLIC_KEY and ARBITER_ADDRESS). Each component check has a configurable timeout via DEEP_HEALTH_CHECK_TIMEOUT_MS (default 5000 ms); a timed-out component is reported as down. Limited to 10 requests per minute per IP by default (configurable with RATE_LIMIT_DEEP_HEALTH_MAX and RATE_LIMIT_DEEP_HEALTH_WINDOW_MS). Returns HTTP 503 when any critical component is down.",
         "responses": {
           "200": {
             "content": {
@@ -1763,6 +2209,49 @@ Response is cached with \`Cache-Control: public, max-age=300\` (5 min) since the
               },
             },
             "description": "All critical components are healthy.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid input: the route accepts no path parameters, query string, or request body.",
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                    },
+                    "requestId": {
+                      "type": "string",
+                    },
+                    "retryAfter": {
+                      "type": "number",
+                    },
+                  },
+                  "required": [
+                    "error",
+                    "retryAfter",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Rate limit exceeded. Retry after the number of seconds in Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string",
+                },
+              },
+            },
           },
           "503": {
             "content": {
@@ -1842,6 +2331,351 @@ Response is cached with \`Cache-Control: public, max-age=300\` (5 min) since the
         "summary": "List open feature requests",
         "tags": [
           "Open Issues",
+        ],
+      },
+    },
+    "/api/recurring-bounty-schedules": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "properties": {
+                          "active": {
+                            "type": "boolean",
+                          },
+                          "bounty": {
+                            "additionalProperties": {},
+                            "type": "object",
+                          },
+                          "cadence": {
+                            "enum": [
+                              "daily",
+                              "weekly",
+                              "monthly",
+                            ],
+                            "type": "string",
+                          },
+                          "createdAt": {
+                            "type": "integer",
+                          },
+                          "createdBountyIds": {
+                            "items": {
+                              "type": "string",
+                            },
+                            "type": "array",
+                          },
+                          "id": {
+                            "format": "uuid",
+                            "type": "string",
+                          },
+                          "lastRunAt": {
+                            "type": "integer",
+                          },
+                          "nextRunAt": {
+                            "type": "integer",
+                          },
+                          "targetRepo": {
+                            "type": "string",
+                          },
+                          "templateId": {
+                            "type": "string",
+                          },
+                        },
+                        "required": [
+                          "id",
+                          "cadence",
+                          "templateId",
+                          "targetRepo",
+                          "bounty",
+                          "active",
+                          "createdAt",
+                          "nextRunAt",
+                          "createdBountyIds",
+                        ],
+                        "type": "object",
+                      },
+                      "type": "array",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Recurring schedules.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Admin authentication required.",
+          },
+        },
+        "summary": "List recurring bounty schedules",
+        "tags": [
+          "Admin",
+        ],
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "bounty": {
+                    "additionalProperties": {},
+                    "type": "object",
+                  },
+                  "cadence": {
+                    "enum": [
+                      "daily",
+                      "weekly",
+                      "monthly",
+                    ],
+                    "type": "string",
+                  },
+                  "startAt": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer",
+                  },
+                  "targetRepo": {
+                    "type": "string",
+                  },
+                  "templateId": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "cadence",
+                  "templateId",
+                  "targetRepo",
+                  "bounty",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "active": {
+                          "type": "boolean",
+                        },
+                        "bounty": {
+                          "additionalProperties": {},
+                          "type": "object",
+                        },
+                        "cadence": {
+                          "enum": [
+                            "daily",
+                            "weekly",
+                            "monthly",
+                          ],
+                          "type": "string",
+                        },
+                        "createdAt": {
+                          "type": "integer",
+                        },
+                        "createdBountyIds": {
+                          "items": {
+                            "type": "string",
+                          },
+                          "type": "array",
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string",
+                        },
+                        "lastRunAt": {
+                          "type": "integer",
+                        },
+                        "nextRunAt": {
+                          "type": "integer",
+                        },
+                        "targetRepo": {
+                          "type": "string",
+                        },
+                        "templateId": {
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "id",
+                        "cadence",
+                        "templateId",
+                        "targetRepo",
+                        "bounty",
+                        "active",
+                        "createdAt",
+                        "nextRunAt",
+                        "createdBountyIds",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Schedule created.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid schedule.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Admin authentication required.",
+          },
+        },
+        "summary": "Create a recurring bounty schedule",
+        "tags": [
+          "Admin",
+        ],
+      },
+    },
+    "/api/recurring-bounty-schedules/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "active": {
+                          "type": "boolean",
+                        },
+                        "bounty": {
+                          "additionalProperties": {},
+                          "type": "object",
+                        },
+                        "cadence": {
+                          "enum": [
+                            "daily",
+                            "weekly",
+                            "monthly",
+                          ],
+                          "type": "string",
+                        },
+                        "createdAt": {
+                          "type": "integer",
+                        },
+                        "createdBountyIds": {
+                          "items": {
+                            "type": "string",
+                          },
+                          "type": "array",
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string",
+                        },
+                        "lastRunAt": {
+                          "type": "integer",
+                        },
+                        "nextRunAt": {
+                          "type": "integer",
+                        },
+                        "targetRepo": {
+                          "type": "string",
+                        },
+                        "templateId": {
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "id",
+                        "cadence",
+                        "templateId",
+                        "targetRepo",
+                        "bounty",
+                        "active",
+                        "createdAt",
+                        "nextRunAt",
+                        "createdBountyIds",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Schedule cancelled.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Admin authentication required.",
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Schedule not found.",
+          },
+        },
+        "summary": "Cancel a recurring bounty schedule",
+        "tags": [
+          "Admin",
         ],
       },
     },
