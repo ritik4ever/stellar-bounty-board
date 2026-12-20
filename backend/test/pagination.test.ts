@@ -106,6 +106,18 @@ describe("GET /api/bounties — pagination", () => {
     expect(res.body.hasMore).toBe(true);
   });
 
+  it("accepts limit as the page size parameter", async () => {
+    const app = await getApp();
+    await seedBounties(app, 10);
+
+    const res = await request(app).get("/api/bounties?page=2&limit=4").expect(200);
+
+    expect(res.body.data).toHaveLength(4);
+    expect(res.body.page).toBe(2);
+    expect(res.body.pageSize).toBe(4);
+    expect(res.body.total).toBe(10);
+  });
+
   it("combines ?q filter with pagination", async () => {
     const app = await getApp();
     await seedBounties(app, 5);
@@ -121,5 +133,62 @@ describe("GET /api/bounties — pagination", () => {
     expect(res.body.data).toHaveLength(1);
     expect(res.body.total).toBe(1);
     expect(res.body.hasMore).toBe(false);
+  });
+
+  it("coalesces a concurrent retry while a paginated JSON-store read is in flight", async () => {
+    const app = await getApp();
+    await seedBounties(app, 25);
+
+    const bountyStore = await import("../src/services/bountyStore");
+    const originalList = bountyStore.listBountiesCached;
+    let releaseList!: () => void;
+    const listGate = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    const listSpy = vi.spyOn(bountyStore, "listBountiesCached").mockImplementation(
+      async (...args) => {
+        const records = await originalList(...args);
+        await listGate;
+        return records;
+      },
+    );
+
+    const key = `pagination-concurrent-${randomUUID()}`;
+    const first = request(app)
+      .get("/api/bounties?page=2&pageSize=5")
+      .set("Idempotency-Key", key)
+      .then((response) => response);
+
+    try {
+      await vi.waitFor(() => {
+        expect(listSpy).toHaveBeenCalledTimes(1);
+      });
+
+      const records = JSON.parse(fs.readFileSync(storeFile, "utf8")) as Array<{
+        id: string;
+        title: string;
+      }>;
+      records[0].title = "Updated during pagination";
+      fs.writeFileSync(storeFile, JSON.stringify(records), "utf8");
+
+      const second = request(app)
+        .get("/api/bounties?page=2&pageSize=5")
+        .set("Idempotency-Key", key)
+        .then((response) => response);
+
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      releaseList();
+      const [firstResponse, secondResponse] = await Promise.all([first, second]);
+
+      expect(secondResponse.body).toEqual(firstResponse.body);
+      expect(firstResponse.body.data).toHaveLength(5);
+      expect(firstResponse.body.page).toBe(2);
+      expect(listSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseList();
+      listSpy.mockRestore();
+    }
   });
 });

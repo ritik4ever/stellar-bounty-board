@@ -7,17 +7,20 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let storeFile: string;
+let originalCreateRateLimit: string | undefined;
 const signingKeypair = Keypair.random();
 const validMaintainerPublicKey = signingKeypair.publicKey();
 
 const mismatchedKeypair = Keypair.random();
 
 beforeEach(() => {
+  originalCreateRateLimit = process.env.RATE_LIMIT_CREATE_MAX;
   storeFile = path.join(os.tmpdir(), `bounty-auth-${randomUUID()}.json`);
   fs.writeFileSync(storeFile, "[]", "utf8");
   process.env.BOUNTY_STORE_PATH = storeFile;
   process.env.NODE_ENV = "production";
   process.env.MAINTAINER_PUBLIC_KEY = validMaintainerPublicKey;
+  process.env.RATE_LIMIT_CREATE_MAX = "100";
   vi.resetModules();
 });
 
@@ -25,6 +28,11 @@ afterEach(() => {
   delete process.env.BOUNTY_STORE_PATH;
   delete process.env.NODE_ENV;
   delete process.env.MAINTAINER_PUBLIC_KEY;
+  if (originalCreateRateLimit === undefined) {
+    delete process.env.RATE_LIMIT_CREATE_MAX;
+  } else {
+    process.env.RATE_LIMIT_CREATE_MAX = originalCreateRateLimit;
+  }
   try {
     fs.unlinkSync(storeFile);
   } catch {
@@ -81,6 +89,7 @@ async function createSignedBounty(app: any) {
   const signature = signPayload(signingKeypair, canonical);
   const { body } = await request(app)
     .post("/api/bounties")
+    .set("X-Stellar-Public-Key", validMaintainerPublicKey)
     .set("X-Stellar-Signature", signature)
     .send({ ...baseCreateBody, maintainer: validMaintainerPublicKey })
     .expect(201);
@@ -92,9 +101,40 @@ describe("POST /api/bounties — Stellar signature requirement (#366)", () => {
     const app = await getApp();
     const res = await request(app)
       .post("/api/bounties")
+      .set("X-Stellar-Public-Key", validMaintainerPublicKey)
       .send(baseCreateBody)
       .expect(401);
     expect(res.body.error).toMatch(/missing.*x-stellar-signature/i);
+  });
+
+  it("returns 401 when x-stellar-public-key header is missing", async () => {
+    const app = await getApp();
+    const signature = signPayload(signingKeypair, bountyCreationCanonical(baseCreateBody));
+
+    const res = await request(app)
+      .post("/api/bounties")
+      .set("X-Stellar-Signature", signature)
+      .send(baseCreateBody)
+      .expect(401);
+
+    expect(res.body.error).toMatch(/missing.*x-stellar-public-key/i);
+  });
+
+  it("fails closed when no maintainer allowlist is configured", async () => {
+    delete process.env.MAINTAINER_PUBLIC_KEY;
+    const app = await getApp();
+    const signature = signPayload(signingKeypair, bountyCreationCanonical(baseCreateBody));
+
+    const res = await request(app)
+      .post("/api/bounties")
+      .set("X-Stellar-Public-Key", validMaintainerPublicKey)
+      .set("X-Stellar-Signature", signature)
+      .send(baseCreateBody)
+      .expect(500);
+
+    expect(res.body.error).toMatch(/configuration is missing/i);
+    const list = await request(app).get("/api/bounties").expect(200);
+    expect(list.body.total).toBe(0);
   });
 
   it("returns 401 when signature is signed by a key that does not match maintainer", async () => {
@@ -104,10 +144,26 @@ describe("POST /api/bounties — Stellar signature requirement (#366)", () => {
     const signature = signPayload(mismatchedKeypair, canonical);
     const res = await request(app)
       .post("/api/bounties")
+      .set("X-Stellar-Public-Key", validMaintainerPublicKey)
       .set("X-Stellar-Signature", signature)
       .send(baseCreateBody)
       .expect(401);
     expect(res.body.error).toMatch(/invalid.*signature|signer.*maintainer/i);
+  });
+
+  it("rejects a request whose body maintainer differs from the signed caller", async () => {
+    const app = await getApp();
+    const body = { ...baseCreateBody, maintainer: mismatchedKeypair.publicKey() };
+    const signature = signPayload(signingKeypair, bountyCreationCanonical(body));
+
+    const res = await request(app)
+      .post("/api/bounties")
+      .set("X-Stellar-Public-Key", validMaintainerPublicKey)
+      .set("X-Stellar-Signature", signature)
+      .send(body)
+      .expect(401);
+
+    expect(res.body.error).toMatch(/maintainer.*match.*signer/i);
   });
 
   it("creates bounty when signer public key matches maintainer address", async () => {
@@ -116,11 +172,71 @@ describe("POST /api/bounties — Stellar signature requirement (#366)", () => {
     const signature = signPayload(signingKeypair, canonical);
     const res = await request(app)
       .post("/api/bounties")
+      .set("X-Stellar-Public-Key", validMaintainerPublicKey)
       .set("X-Stellar-Signature", signature)
       .send(baseCreateBody)
       .expect(201);
     expect(res.body.data.status).toBe("open");
     expect(res.body.data.maintainer).toBe(validMaintainerPublicKey);
+  });
+
+  it("rejects a valid signature from a wallet outside the configured maintainer allowlist", async () => {
+    const app = await getApp();
+    const body = { ...baseCreateBody, maintainer: mismatchedKeypair.publicKey() };
+    const signature = signPayload(mismatchedKeypair, bountyCreationCanonical(body));
+
+    await request(app)
+      .post("/api/bounties")
+      .set("X-Stellar-Public-Key", mismatchedKeypair.publicKey())
+      .set("X-Stellar-Signature", signature)
+      .send(body)
+      .expect(401);
+
+    const list = await request(app).get("/api/bounties").expect(200);
+    expect(list.body.total).toBe(0);
+  });
+
+  it.each([
+    ["repository", { repo: "other/repo" }],
+    ["issue number", { issueNumber: 124 }],
+    ["token", { tokenSymbol: "USDC" }],
+  ])("rejects a signed request whose %s differs from the authorized payload", async (_field, change) => {
+    const app = await getApp();
+    const signature = signPayload(signingKeypair, bountyCreationCanonical(baseCreateBody));
+
+    await request(app)
+      .post("/api/bounties")
+      .set("X-Stellar-Public-Key", validMaintainerPublicKey)
+      .set("X-Stellar-Signature", signature)
+      .send({ ...baseCreateBody, ...change })
+      .expect(401);
+
+    const list = await request(app).get("/api/bounties").expect(200);
+    expect(list.body.total).toBe(0);
+  });
+
+  it("authenticates before replaying a successful create idempotency key", async () => {
+    const app = await getApp();
+    const key = `authorized-create-${randomUUID()}`;
+    const signature = signPayload(signingKeypair, bountyCreationCanonical(baseCreateBody));
+
+    const first = await request(app)
+      .post("/api/bounties")
+      .set("Idempotency-Key", key)
+      .set("X-Stellar-Public-Key", validMaintainerPublicKey)
+      .set("X-Stellar-Signature", signature)
+      .send(baseCreateBody)
+      .expect(201);
+
+    await request(app)
+      .post("/api/bounties")
+      .set("Idempotency-Key", key)
+      .send(baseCreateBody)
+      .expect(401);
+
+    const list = await request(app).get("/api/bounties").expect(200);
+    expect(list.body.total).toBe(1);
+    expect(list.body.data[0].id).toBe(first.body.data.id);
   });
 });
 
