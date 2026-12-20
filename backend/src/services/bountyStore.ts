@@ -1703,87 +1703,140 @@ export async function cancelBounty(
  * Disputes a submitted bounty, transitioning it to "disputed" status.
  *
  * Acquires a file lock during execution. Only the contributor who submitted
- * the bounty can dispute it, and only when the bounty is in "submitted" status.
+ * the bounty can dispute it, only when the bounty is in "submitted" status,
+ * and only at or before the bounty's `deadlineAt` timestamp (matching the
+ * on-chain `env.ledger().timestamp() <= bounty.deadline` boundary).
  *
  * @param {string} id - The unique ID of the bounty.
  * @param {string} contributor - The Stellar address of the contributor disputing the bounty.
  * @param {string} reason - The reason for disputing the bounty.
+ * @param {TransitionOptions} [options] - Optional state-update trace and correlation metadata.
  * @returns {Promise<BountyRecord>} A promise that resolves to the updated bounty record.
  * @throws {Error} If the bounty is not found.
  * @throws {Error} If the contributor address does not match the bounty's contributor.
  * @throws {Error} If the bounty status is not "submitted".
+ * @throws {Error} If the bounty deadline has already passed (`now > bounty.deadlineAt`).
  */
 export async function disputeBounty(
   id: string,
   contributor: string,
-  reason: string
+  reason: string,
+  options?: TransitionOptions
 ): Promise<BountyRecord> {
+  const trace = options?.trace ?? defaultStateUpdateTrace;
+  const eventRef =
+    redactReference(options?.eventRef ?? options?.deliveryRef ?? options?.cursorRef) ??
+    redactReference(`${id}:dispute:${contributor}:${Date.now()}`);
+
+  trace.pending({
+    bountyId: id,
+    transition: 'dispute',
+    eventRef,
+    actor: contributor,
+    deliveryRef: options?.deliveryRef,
+    cursorRef: options?.cursorRef,
+    workerId: options?.workerId,
+  });
+
   return withStoreLock(async () => {
-    const records = listBounties();
-    const bounty = findBounty(records, id);
+    try {
+      const records = listBounties();
+      const bounty = findBounty(records, id);
 
-    if (bounty.status !== 'submitted') {
-      throw new Error('Only submitted bounties can be disputed.');
-    }
-    if (bounty.contributor !== contributor) {
-      throw new Error('Only the contributor who submitted this bounty can dispute it.');
-    }
+      if (bounty.status !== 'submitted') {
+        throw new Error('Only submitted bounties can be disputed.');
+      }
+      if (bounty.contributor !== contributor) {
+        throw new Error('Only the contributor who submitted this bounty can dispute it.');
+      }
 
-    const now = nowInSeconds();
-    const updated: BountyRecord = {
-      ...bounty,
-      status: 'disputed',
-      disputedAt: now,
-      disputeReason: reason,
-      version: bounty.version + 1,
-      events: [
-        ...bounty.events,
+      const now = nowInSeconds();
+      // Match the on-chain dispute_bounty boundary: strictly after deadlineAt is too late.
+      if (now > bounty.deadlineAt) {
+        throw new Error('Cannot dispute a bounty after its deadline has passed.');
+      }
+
+      const updated: BountyRecord = {
+        ...bounty,
+        status: 'disputed',
+        disputedAt: now,
+        disputeReason: reason,
+        version: bounty.version + 1,
+        events: [
+          ...bounty.events,
+          {
+            type: 'disputed',
+            timestamp: now,
+            actor: contributor,
+            details: { reason },
+          },
+        ],
+      };
+
+      const persisted = persistTransitionWithAudit(records, updated, [
         {
-          type: 'disputed',
-          timestamp: now,
+          bountyId: id,
+          fromStatus: bounty.status,
+          toStatus: 'disputed',
+          transition: 'dispute',
           actor: contributor,
-          details: { reason },
+          metadata: {
+            reason,
+          },
         },
-      ],
-    };
+      ]);
+      await invalidateBountyCache();
 
-    const persisted = persistUpdated(records, updated);
-    appendAuditLogs([
-      {
+      // Notify maintainer and arbiter about the dispute
+      const recipients: NotificationRecipient[] = [
+        { role: 'maintainer', address: bounty.maintainer },
+      ];
+      if (bounty.contributor) {
+        recipients.push({ role: 'contributor', address: bounty.contributor });
+      }
+
+      sendNotification(recipients, 'bounty_disputed', {
         bountyId: id,
+        contributor,
+        reason,
+        disputedAt: now,
+      }).catch((err) =>
+        logStructured('warn', 'notification_failed', {
+          operation: 'disputeBounty',
+          bountyId: id,
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+
+      trace.committed({
+        bountyId: id,
+        transition: 'dispute',
+        eventRef,
+        expectedVersion: bounty.version,
+        currentVersion: updated.version,
         fromStatus: bounty.status,
         toStatus: 'disputed',
-        transition: 'dispute',
         actor: contributor,
-        metadata: {
-          reason,
-        },
-      },
-    ]);
-    await invalidateBountyCache();
+        deliveryRef: options?.deliveryRef,
+        cursorRef: options?.cursorRef,
+        workerId: options?.workerId,
+      });
 
-    // Notify maintainer and arbiter about the dispute
-    const recipients: NotificationRecipient[] = [
-      { role: 'maintainer', address: bounty.maintainer },
-    ];
-    if (bounty.contributor) {
-      recipients.push({ role: 'contributor', address: bounty.contributor });
-    }
-
-    sendNotification(recipients, 'bounty_disputed', {
-      bountyId: id,
-      contributor,
-      reason,
-      disputedAt: now,
-    }).catch((err) =>
-      logStructured('warn', 'notification_failed', {
-        operation: 'disputeBounty',
+      return persisted;
+    } catch (err) {
+      trace.failed({
         bountyId: id,
-        message: err instanceof Error ? err.message : String(err),
-      })
-    );
-
-    return persisted;
+        transition: 'dispute',
+        eventRef,
+        error: err instanceof Error ? err.name : 'UNKNOWN_ERROR',
+        reason: err instanceof Error ? err.message : String(err),
+        actor: contributor,
+        deliveryRef: options?.deliveryRef,
+        cursorRef: options?.cursorRef,
+        workerId: options?.workerId,
+      });
+      throw err;
+    }
   });
 }
 

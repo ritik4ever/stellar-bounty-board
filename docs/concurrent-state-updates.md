@@ -140,6 +140,18 @@ Each log line is emitted as a structured JSON record prefixed with `[StateUpdate
 | Store lock not acquired within `STORE_LOCK_TIMEOUT_MS` | `503`                             |
 | Store read/write failure                               | `500`                             |
 
+## Dispute creation boundary and retry recovery
+
+`POST /api/bounties/:id/dispute` (`disputeBounty` in `backend/src/services/bountyStore.ts`) enforces:
+
+- **Deadline window:** A `submitted` bounty can only be disputed at or before `deadlineAt` (`now <= bounty.deadlineAt`), matching the on-chain Soroban contract's `env.ledger().timestamp() > bounty.deadline` check. Late disputes after `deadlineAt` are rejected with `400` without mutating state or appending events/audit logs.
+- **Atomic store + audit write:** `disputeBounty` uses `persistTransitionWithAudit` inside `withStoreLock` so a failed audit write rolls back the bounty record, and emits `pending` / `committed` / `failed` state-update trace events.
+- **Idempotency and bounded retries:** When an `Idempotency-Key` header is supplied, `runIdempotent` scopes the key to `dispute:<id>:<key>` and fingerprints `[contributor, reason]`:
+  - Replaying the same key and payload returns `200` with `Idempotent-Replayed: true` without re-executing `disputeBounty`.
+  - Reusing the same key with a different payload returns `422`.
+  - Repeated failures are bounded at 3 execution attempts (`MAX_EXECUTION_ATTEMPTS`), after which the endpoint returns `503 OUTCOME_UNKNOWN` and caches that `503` response for subsequent retries.
+  - If a prior attempt durably persisted the exact dispute (`status === 'disputed'`, matching `contributor` and `disputeReason`) before failing on a post-persistence step, a retry with `Idempotency-Key` recovers and replays `200` with `Idempotent-Replayed: true`.
+
 ## Limitations
 
 - The store is a JSON file guarded by a file lock; it is not a transactional
@@ -162,3 +174,4 @@ Each log line is emitted as a structured JSON record prefixed with `[StateUpdate
 - `backend/test/concurrency.test.ts` — many simultaneous reserve requests yield
   exactly one `200` and defined conflicts.
 - `backend/test/reservationExpirationJob*.test.ts` — worker expiry behaviour.
+- `backend/test/api.dispute.test.ts` — dispute creation deadline boundary, idempotent replay/coalescing, 3-attempt `OUTCOME_UNKNOWN` bound, and post-persistence recovery.
