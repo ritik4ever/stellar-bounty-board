@@ -475,15 +475,17 @@ registry.registerPath({
 
 registry.registerPath({
   method: "post",
-  path: "/api/bounties/:id/refund",
+  path: "/api/bounties/{id}/refund",
   tags: ["Bounties"],
   summary: "Refund a bounty",
   description:
-    "Transitions an `open` or `reserved` bounty to `refunded`. " +
-    "Cannot be called on `submitted`, `released`, or already `refunded` bounties. " +
+    "Transitions an `open` or `reserved` bounty to `refunded`; the returned bounty has `status: \"refunded\"` " +
+    "and records exactly one refund timestamp and optional transaction hash. " +
+    "Cannot be called on `submitted`, `disputed`, `released`, or already `refunded` bounties. " +
     "Only the maintainer address recorded on the bounty may call this endpoint. " +
     "Send the version you read in `expectedVersion` to make a race with a " +
     "reservation arrive as a defined `409` instead of a silent overwrite. " +
+    "Invalid request parameters and body fields return `400` before the bounty store is changed. " +
     "Rate-limited to **5 requests per IP per minute**.",
   request: {
     params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),
@@ -491,10 +493,13 @@ registry.registerPath({
   },
   responses: {
     200: bountyDataResponse("Bounty refunded."),
-    400: errorResponse("Bounty not found, already finalised, maintainer mismatch, or validation failed."),
+    400: errorResponse(
+      "Bounty not found, already finalized, disputed, submitted and awaiting review, maintainer mismatch, or request validation failed."
+    ),
     409: errorResponse(
       "`expectedVersion` no longer matches the stored bounty; the response carries the current version and status."
     ),
+    429: errorResponse("The refund route rate limit was exceeded."),
   },
 });
 
