@@ -17,3 +17,15 @@
 # cannot be hotfixed without on-chain upgrade governance, changes in this directory
 # strictly require dedicated contract specialist sign-off before merge.
 contracts/** @ritik4ever
+
+# Backend API and services
+/backend/ @ritik4ever
+
+# Frontend application
+/frontend/ @ritik4ever
+
+# Infra and DevOps paths
+/.github/workflows/ @ritik4ever
+/docker-compose.yml @ritik4ever
+/nginx/ @ritik4ever
+/scripts/ @ritik4ever
