@@ -167,6 +167,39 @@ describe("POST /api/bounties/:id/dispute", () => {
     expect(res.body.error).toBeDefined();
   });
 
+  it("accepts a reason at exactly 500 characters (boundary)", async () => {
+    const app = await getApp();
+    const id = await fullCycle(app);
+    const reason = "x".repeat(500);
+
+    const res = await request(app)
+      .post(`/api/bounties/${id}/dispute`)
+      .send({ contributor: CONTRIBUTOR, reason })
+      .expect(200);
+
+    expect(res.body.data.status).toBe("disputed");
+    expect(res.body.data.disputeReason).toBe(reason);
+    expect(res.body.data.disputedAt).toBeGreaterThan(0);
+  });
+
+  it("rejects a reason at 501 characters (beyond boundary)", async () => {
+    const app = await getApp();
+    const id = await fullCycle(app);
+
+    const res = await request(app)
+      .post(`/api/bounties/${id}/dispute`)
+      .send({ contributor: CONTRIBUTOR, reason: "x".repeat(501) })
+      .expect(400);
+
+    expect(res.body.error).toBe("Validation failed");
+    expect(res.body.details).toBeDefined();
+    const reasonIssue = res.body.details.find(
+      (d: { path: string[]; message: string }) =>
+        d.path.includes("reason") && /500/i.test(d.message),
+    );
+    expect(reasonIssue).toBeDefined();
+  });
+
   it("returns 400 when contributor address is invalid", async () => {
     const app = await getApp();
     const id = await fullCycle(app);

@@ -6,6 +6,7 @@ import {
   bountyAuditLogSchema,
   bountyRecordSchema,
   createBountySchema,
+  disputeBountySchema,
   errorResponseSchema,
   healthResponseSchema,
   deepHealthResponseSchema,
@@ -455,6 +456,31 @@ registry.registerPath({
     401: errorResponse("Maintainer signature is missing, invalid, or unauthorized."),
     422: errorResponse("Idempotency-Key was already used with a different request."),
     429: errorResponse("Release rate limit exceeded."),
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/bounties/{id}/dispute",
+  tags: ["Bounties"],
+  summary: "Raise a dispute on a submitted bounty",
+  description:
+    "Transitions a submitted bounty to `disputed`. Only the contributor who " +
+    "submitted the bounty may raise a dispute, and only while the bounty is in " +
+    "`submitted` status. When `DISPUTE_CREATION_WINDOW_SECONDS` is set, the " +
+    "dispute must be raised within that window after submission; otherwise no " +
+    "creation window applies. Records an audit entry and notifies the maintainer.",
+  request: {
+    params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),
+    body: jsonBody(disputeBountySchema),
+  },
+  responses: {
+    200: bountyDataResponse("Dispute raised. The bounty transitions to `disputed`."),
+    400: errorResponse(
+      "Bounty not found, not submitted, contributor mismatch, or validation failed."
+    ),
+    401: errorResponse("Maintainer signature is missing, invalid, or unauthorized."),
+    429: errorResponse("Dispute rate limit exceeded."),
   },
 });
 

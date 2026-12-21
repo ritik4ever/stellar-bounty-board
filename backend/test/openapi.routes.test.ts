@@ -44,12 +44,12 @@ const UNDOCUMENTED_ROUTES = new Set([
   'POST /api/webhooks/github',
   // Maintainer bulk release/refund — admin-only (#829)
   'POST /api/bounties/bulk-action',
+  // Bounty dispute — documented in OpenAPI
+  // 'POST /api/bounties/:id/dispute',
   // Dispute resolution — undocumented internal endpoint
   'POST /api/bounties/:id/resolve-dispute',
   // Public runtime config — undocumented internal endpoint
   'GET /api/config',
-  // Bounty dispute — undocumented
-  'POST /api/bounties/:id/dispute',
   // Extend deadline — undocumented
   'POST /api/bounties/:id/extend-deadline',
   // SEO helpers — not API routes
