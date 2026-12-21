@@ -1,5 +1,74 @@
 [
   {
+    "id": "BNT-0004",
+    "repo": "owner/repo",
+    "issueNumber": 123,
+    "title": "Contract test bounty",
+    "summary": "A sufficiently long summary for the contract test.",
+    "maintainer": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    "tokenSymbol": "XLM",
+    "tokenAddress": "CAS3J7YBBURBV347V3UAEAOAT2IZU7QHWG7YWCOOOFLBEBGKND655DHA",
+    "amount": 10,
+    "labels": [
+      "help wanted"
+    ],
+    "status": "released",
+    "createdAt": 1797856472,
+    "deadlineAt": 1798461272,
+    "version": 4,
+    "events": [
+      {
+        "type": "created",
+        "timestamp": 1797856472
+      },
+      {
+        "type": "reserved",
+        "timestamp": 1797856473,
+        "actor": "GBE6AZEUPV75O3Z7OFW4RIMU7DF453AVK5HCXB3PV2I7BBTYEPCOYWSF"
+      },
+      {
+        "type": "submitted",
+        "timestamp": 1797856475,
+        "actor": "GBE6AZEUPV75O3Z7OFW4RIMU7DF453AVK5HCXB3PV2I7BBTYEPCOYWSF"
+      },
+      {
+        "type": "released",
+        "timestamp": 1797856475,
+        "actor": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+      }
+    ],
+    "reservationTimeoutSeconds": 604800,
+    "contributor": "GBE6AZEUPV75O3Z7OFW4RIMU7DF453AVK5HCXB3PV2I7BBTYEPCOYWSF",
+    "reservedAt": 1797856473,
+    "submittedAt": 1797856475,
+    "submissionUrl": "https://github.com/owner/repo/pull/1",
+    "releasedAt": 1797856475,
+    "protocolFeeCollected": 0
+  },
+  {
+    "id": "BNT-0003",
+    "repo": "test/repo",
+    "issueNumber": 9999,
+    "title": "UNIQUE_XYZZY_TITLE",
+    "summary": "some description",
+    "maintainer": "GAAAA",
+    "tokenSymbol": "XLM",
+    "tokenAddress": "CAS3J7YBBURBV347V3UAEAOAT2IZU7QHWG7YWCOOOFLBEBGKND655DHA",
+    "amount": 10,
+    "labels": [],
+    "status": "open",
+    "createdAt": 1797856244,
+    "deadlineAt": 1800448244,
+    "version": 1,
+    "events": [
+      {
+        "type": "created",
+        "timestamp": 1797856244
+      }
+    ],
+    "reservationTimeoutSeconds": 604800
+  },
+  {
     "id": "BNT-0002",
     "repo": "owner/repo",
     "issueNumber": 123,
@@ -9,11 +78,13 @@
     "tokenSymbol": "XLM",
     "tokenAddress": "CAS3J7YBBURBV347V3UAEAOAT2IZU7QHWG7YWCOOOFLBEBGKND655DHA",
     "amount": 10,
-    "labels": ["help wanted"],
-    "status": "reserved",
+    "labels": [
+      "help wanted"
+    ],
+    "status": "expired",
     "createdAt": 1790613756,
     "deadlineAt": 1791218556,
-    "version": 2,
+    "version": 3,
     "events": [
       {
         "type": "created",
@@ -23,6 +94,10 @@
         "type": "reserved",
         "timestamp": 1790613756,
         "actor": "GBE6AZEUPV75O3Z7OFW4RIMU7DF453AVK5HCXB3PV2I7BBTYEPCOYWSF"
+      },
+      {
+        "type": "expired",
+        "timestamp": 1900000000
       }
     ],
     "reservationTimeoutSeconds": 604800,
@@ -40,14 +115,18 @@
     "tokenAddress": "CAS3J7YBBURBV347V3UAEAOAT2IZU7QHWG7YWCOOOFLBEBGKND655DHA",
     "amount": 10,
     "labels": [],
-    "status": "open",
+    "status": "expired",
     "createdAt": 1790613707,
     "deadlineAt": 1793205707,
-    "version": 1,
+    "version": 2,
     "events": [
       {
         "type": "created",
         "timestamp": 1790613707
+      },
+      {
+        "type": "expired",
+        "timestamp": 1900000000
       }
     ],
     "reservationTimeoutSeconds": 604800
