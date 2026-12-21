@@ -474,6 +474,26 @@
         ],
         "additionalProperties": false
       },
+      "ReleaseBountyRequest": {
+        "type": "object",
+        "properties": {
+          "maintainer": {
+            "type": "string",
+            "description": "Must match the maintainer address on the bounty.",
+            "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+          },
+          "transactionHash": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "description": "Optional transaction hash for the release/refund action (64-char hex).",
+            "example": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        },
+        "required": [
+          "maintainer"
+        ],
+        "additionalProperties": false
+      },
       "SubmitBountyRequest": {
         "type": "object",
         "properties": {
@@ -857,7 +877,7 @@
         "properties": {
           "arbiter": {
             "type": "string",
-            "description": "Stellar public key of the arbiter resolving the dispute.",
+            "description": "Stellar public key of the arbiter resolving the dispute. Must match the signer.",
             "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
           },
           "release": {
@@ -870,6 +890,37 @@
             "pattern": "^[0-9a-fA-F]{64}$",
             "description": "Optional transaction hash for the resolution payout.",
             "example": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "resolve_dispute"
+            ],
+            "description": "Signed action identifier.",
+            "example": "resolve_dispute"
+          },
+          "bountyId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Must match the bounty id in the request path.",
+            "example": "BNT-0001"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+$",
+            "description": "Must match the repository recorded on the bounty.",
+            "example": "owner/repo"
+          },
+          "issueNumber": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "Must match the issue number recorded on the bounty.",
+            "example": 42
+          },
+          "timestamp": {
+            "type": "integer",
+            "description": "Unix seconds when the payload was signed (within 60s of server time).",
+            "example": 1710010800
           }
         },
         "required": [
@@ -1988,7 +2039,7 @@
           "Bounties"
         ],
         "summary": "Reserve a bounty",
-        "description": "Assigns a contributor to an `open` bounty, transitioning its status to `reserved`. Only one contributor can hold a reservation at a time. Rate-limited to **10 requests per IP per minute**.",
+        "description": "Assigns a contributor to an `open` bounty, transitioning its status to `reserved`. Only one contributor can hold a reservation at a time. Reuse the same `Idempotency-Key` for retries; successful reservations and unknown outcomes are replayed instead of re-executing the transition. Retries are bounded at three execution attempts. Rate-limited to **10 requests per IP per minute**.",
         "parameters": [
           {
             "schema": {
@@ -1999,6 +2050,15 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Optional key used to replay the reservation outcome for retries."
+            },
+            "required": false,
+            "name": "Idempotency-Key",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -2039,6 +2099,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The reserve outcome remains unknown after the bounded retry attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2049,7 +2119,7 @@
           "Bounties"
         ],
         "summary": "Submit work for a bounty",
-        "description": "Transitions a `reserved` bounty to `submitted` by attaching a submission URL. The `contributor` field must exactly match the address that reserved the bounty. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions a `reserved` bounty to `submitted` by attaching a submission URL. The `contributor` field must exactly match the address that reserved the bounty. The submission URL must be an exact GitHub PR URL and belong to the bounty repository; malformed or mismatched URLs do not change bounty state. Reusing an `Idempotency-Key` replays the original successful submit response, while reusing it with a different body returns 422. Rate-limited to **5 requests per IP per minute**.",
         "parameters": [
           {
             "schema": {
@@ -2109,7 +2179,7 @@
           "Bounties"
         ],
         "summary": "Release payment for a bounty",
-        "description": "Transitions a `submitted` bounty to `released`, indicating payment has been sent. Only the maintainer address recorded on the bounty may call this endpoint. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions a `submitted` bounty to `released`. This endpoint is status-gated, not deadline-gated: a submitted bounty may be released at or after its deadline. The response preserves the bounty's stored contributor as the payout recipient; the request cannot override that address. Only the maintainer address recorded on the bounty may call this endpoint. The body must contain only `maintainer` and optional `transactionHash`; unknown fields are rejected. A repeated request with the same idempotency key replays the original response; reusing that key with a different request returns 422. Rate-limited to **10 requests per IP per minute by default**; the ceiling is configurable.",
         "parameters": [
           {
             "schema": {
@@ -2126,14 +2196,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MaintainerActionRequest"
+                "$ref": "#/components/schemas/ReleaseBountyRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Payment released.",
+            "description": "Release recorded. The returned bounty remains assigned to its stored contributor.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2151,7 +2221,37 @@
             }
           },
           "400": {
-            "description": "Bounty not found, not submitted, maintainer mismatch, or validation failed.",
+            "description": "Invalid request, bounty not found, bounty not submitted, or maintainer does not match.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Maintainer signature is missing, invalid, or unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Idempotency-Key was already used with a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Release rate limit exceeded.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2169,6 +2269,7 @@
           "Bounties"
         ],
         "summary": "Resolve a bounty dispute",
+        "description": "Resolves a disputed bounty as the configured arbiter. `release: true` pays the stored contributor; `release: false` refunds the maintainer. Requires `x-stellar-public-key` and `x-stellar-signature` headers proving possession of `ARBITER_ADDRESS`. The signed body must include `action`, `bountyId`, `repo`, `issueNumber`, and a fresh `timestamp` so a ruling cannot be replayed against another bounty or have its decision changed. Once resolved, a conflicting resolution is rejected. Rate-limited to 10 requests per IP per minute.",
         "parameters": [
           {
             "schema": {
@@ -2211,6 +2312,46 @@
           },
           "400": {
             "description": "Bounty is not disputed or the resolution is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Arbiter signature is missing, invalid, stale, or replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed repository identity does not match the bounty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Dispute resolution rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "ARBITER_ADDRESS is not configured.",
             "content": {
               "application/json": {
                 "schema": {

@@ -821,15 +821,46 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
       },
       "ResolveDisputeBountyRequest": {
         "properties": {
+          "action": {
+            "description": "Signed action identifier.",
+            "enum": [
+              "resolve_dispute",
+            ],
+            "example": "resolve_dispute",
+            "type": "string",
+          },
           "arbiter": {
-            "description": "Stellar public key of the arbiter resolving the dispute.",
+            "description": "Stellar public key of the arbiter resolving the dispute. Must match the signer.",
             "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
             "type": "string",
+          },
+          "bountyId": {
+            "description": "Must match the bounty id in the request path.",
+            "example": "BNT-0001",
+            "minLength": 1,
+            "type": "string",
+          },
+          "issueNumber": {
+            "description": "Must match the issue number recorded on the bounty.",
+            "example": 42,
+            "exclusiveMinimum": 0,
+            "type": "integer",
           },
           "release": {
             "description": "Whether the arbiter resolves the dispute in favor of the contributor.",
             "example": true,
             "type": "boolean",
+          },
+          "repo": {
+            "description": "Must match the repository recorded on the bounty.",
+            "example": "owner/repo",
+            "pattern": "^[a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_.-]+$",
+            "type": "string",
+          },
+          "timestamp": {
+            "description": "Unix seconds when the payload was signed (within 60s of server time).",
+            "example": 1710010800,
+            "type": "integer",
           },
           "transactionHash": {
             "description": "Optional transaction hash for the resolution payout.",
@@ -1861,7 +1892,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/reserve": {
       "post": {
-        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Rate-limited to **10 requests per IP per minute**.",
+        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Reuse the same \`Idempotency-Key\` for retries; successful reservations and unknown outcomes are replayed instead of re-executing the transition. Retries are bounded at three execution attempts. Rate-limited to **10 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",
@@ -1870,6 +1901,15 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             "schema": {
               "example": "BNT-0001",
               "minLength": 1,
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "description": "Optional key used to replay the reservation outcome for retries.",
               "type": "string",
             },
           },
@@ -1913,6 +1953,16 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             },
             "description": "Bounty not found, not open, or request input is invalid (\`BOUNTY_RESERVE_INVALID_INPUT\`).",
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "The reserve outcome remains unknown after the bounded retry attempts.",
+          },
         },
         "summary": "Reserve a bounty",
         "tags": [
@@ -1922,6 +1972,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/resolve-dispute": {
       "post": {
+        "description": "Resolves a disputed bounty as the configured arbiter. \`release: true\` pays the stored contributor; \`release: false\` refunds the maintainer. Requires \`x-stellar-public-key\` and \`x-stellar-signature\` headers proving possession of \`ARBITER_ADDRESS\`. The signed body must include \`action\`, \`bountyId\`, \`repo\`, \`issueNumber\`, and a fresh \`timestamp\` so a ruling cannot be replayed against another bounty or have its decision changed. Once resolved, a conflicting resolution is rejected. Rate-limited to 10 requests per IP per minute.",
         "parameters": [
           {
             "in": "path",
@@ -1972,6 +2023,46 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             },
             "description": "Bounty is not disputed or the resolution is invalid.",
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Arbiter signature is missing, invalid, stale, or replayed.",
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Signed repository identity does not match the bounty.",
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Dispute resolution rate limit exceeded.",
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "ARBITER_ADDRESS is not configured.",
+          },
         },
         "summary": "Resolve a bounty dispute",
         "tags": [
@@ -1981,7 +2072,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/submit": {
       "post": {
-        "description": "Transitions a \`reserved\` bounty to \`submitted\` by attaching a submission URL. The \`contributor\` field must exactly match the address that reserved the bounty. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions a \`reserved\` bounty to \`submitted\` by attaching a submission URL. The \`contributor\` field must exactly match the address that reserved the bounty. The submission URL must be an exact GitHub PR URL and belong to the bounty repository; malformed or mismatched URLs do not change bounty state. Reusing an \`Idempotency-Key\` replays the original successful submit response, while reusing it with a different body returns 422. Rate-limited to **5 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",

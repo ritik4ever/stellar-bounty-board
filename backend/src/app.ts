@@ -73,6 +73,7 @@ import {
   createGitHubWebhookSignatureMiddleware,
 } from './webhooks/signatureVerification';
 import {
+  createArbiterResolutionAuthMiddleware,
   createBountyCreationSignatureMiddleware,
   createStellarSignatureAuthMiddleware,
 } from './middleware/auth';
@@ -1755,6 +1756,7 @@ app.post(
   '/api/bounties/:id/resolve-dispute',
   mutationLimiter,
   enforceBodyLimit(DEFAULT_BODY_LIMIT),
+  createArbiterResolutionAuthMiddleware(),
   validateBody(resolveDisputeBountySchema),
   async (req: Request, res: Response) => {
     try {
