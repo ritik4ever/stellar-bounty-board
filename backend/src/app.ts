@@ -32,6 +32,7 @@ import {
   getGlobalMetricsCached,
   getLeaderboard,
   aggregatedMetrics,
+  redactReference,
 } from './services/bountyStore';
 
 import { listOpenIssues } from './services/openIssues';
@@ -1758,6 +1759,7 @@ app.post(
   validateBody(resolveDisputeBountySchema),
   async (req: Request, res: Response) => {
     try {
+      const decision = req.body.release ? 'release' : 'refund';
       const bounty = await resolveDisputeBounty(
         parseId(req.params.id),
         req.body.arbiter,
@@ -1765,8 +1767,31 @@ app.post(
         req.body.transactionHash
       );
 
+      const payee = req.body.release ? bounty.contributor : bounty.maintainer;
+      logger.info(
+        {
+          bountyId: bounty.id,
+          decision,
+          finalStatus: bounty.status,
+          payee: payee ?? null,
+          payeeRole: req.body.release ? 'contributor' : 'maintainer',
+          requestRef: redactReference(req.requestId),
+        },
+        'dispute_resolution_succeeded'
+      );
       res.json({ data: bounty });
     } catch (error) {
+      const conflict =
+        error instanceof Error && error.message === 'Only disputed bounties can be resolved.';
+      logger.warn(
+        {
+          bountyId: req.params.id,
+          decision: req.body.release ? 'release' : 'refund',
+          outcome: conflict ? 'conflict' : 'rejected',
+          requestRef: redactReference(req.requestId),
+        },
+        conflict ? 'dispute_resolution_conflict' : 'dispute_resolution_rejected'
+      );
       sendError(res, req, error);
     }
   }

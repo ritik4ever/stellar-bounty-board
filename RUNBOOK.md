@@ -5,6 +5,7 @@ This runbook provides step-by-step procedures for common operational tasks in pr
 ## Table of Contents
 
 - [Reset Bounty Store](#reset-bounty-store)
+- [Trace Dispute Resolution Outcomes](#trace-dispute-resolution-outcomes)
 - [Rotate Maintainer Public Key](#rotate-maintainer-public-key)
 - [Force-Expire a Reservation](#force-expire-a-reservation)
 - [Recover from Corrupt JSON](#recover-from-corrupt-json)
@@ -14,6 +15,22 @@ This runbook provides step-by-step procedures for common operational tasks in pr
 - [Reseed Local Test Data Deterministically](#reseed-local-test-data-deterministically)
 - [Recover from Testnet/Mainnet Network Mismatch](#recover-from-testnetmainnet-network-mismatch)
 - [Update OpenAPI Snapshot](#update-openapi-snapshot)
+
+---
+
+## Trace Dispute Resolution Outcomes
+
+The backend emits structured `dispute_resolution_succeeded`,
+`dispute_resolution_rejected`, and `dispute_resolution_conflict` events for
+`POST /api/bounties/:id/resolve-dispute`. Successful events include the final
+decision, status, and payee address; rejected or conflicting attempts include
+the requested decision. Each event uses a truncated SHA-256 `requestRef` for
+correlation instead of logging the raw request ID. Resolution outcome events
+omit signatures and transaction hashes.
+
+For two overlapping resolution requests, correlate their `requestRef` values:
+the request that commits records the final decision and payee, while the
+request that arrives after the bounty leaves `disputed` records a conflict.
 
 ---
 
