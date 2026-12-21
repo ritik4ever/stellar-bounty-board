@@ -19,6 +19,7 @@ import { getPublicConfig } from '../src/config';
 const ENV_KEYS = [
   'PROTOCOL_FEE_BPS',
   'DISPUTE_WINDOW_SECONDS',
+  'DISPUTE_CREATION_WINDOW_SECONDS',
   'MIN_BOUNTY_AMOUNT',
   'MAX_BOUNTY_AMOUNT',
   'RESERVATION_TTL_DAYS',
@@ -108,6 +109,22 @@ describe('getPublicConfig (#1328)', () => {
     it.each(['-1', 'abc', 'Infinity'])('falls back to 0 for %s', (raw) => {
       process.env.DISPUTE_WINDOW_SECONDS = raw;
       expect(getPublicConfig().disputeWindowSeconds).toBe(0);
+    });
+  });
+
+  describe('disputeCreationWindowSeconds (DISPUTE_CREATION_WINDOW_SECONDS)', () => {
+    it.each([
+      ['0', 0],
+      ['3600', 3600],
+      ['59.9', 59],
+    ])('accepts %s -> %d', (raw, expected) => {
+      process.env.DISPUTE_CREATION_WINDOW_SECONDS = raw;
+      expect(getPublicConfig().disputeCreationWindowSeconds).toBe(expected);
+    });
+
+    it.each(['-1', 'abc', 'Infinity'])('falls back to 0 for %s', (raw) => {
+      process.env.DISPUTE_CREATION_WINDOW_SECONDS = raw;
+      expect(getPublicConfig().disputeCreationWindowSeconds).toBe(0);
     });
   });
 
