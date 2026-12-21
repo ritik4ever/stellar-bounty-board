@@ -1,7 +1,6 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { Keypair } from '@stellar/stellar-sdk';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,6 +22,7 @@ const arbiterKeypair = Keypair.random();
 const outsiderKeypair = Keypair.random();
 const ARBITER = arbiterKeypair.publicKey();
 
+let tempDir: string;
 let storeFile: string;
 let previousArbiter: string | undefined;
 let previousMutationMax: string | undefined;
@@ -62,7 +62,10 @@ function disputedBounty(): BountyRecord {
 beforeEach(() => {
   previousArbiter = process.env.ARBITER_ADDRESS;
   previousMutationMax = process.env.RATE_LIMIT_MUTATION_MAX;
-  storeFile = path.join(os.tmpdir(), `bounty-resolve-authority-${randomUUID()}.json`);
+  // mkdtemp creates a private, unpredictable directory so the store file cannot
+  // be pre-created or symlinked by another local user.
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bounty-resolve-authority-'));
+  storeFile = path.join(tempDir, 'bounties.json');
   fs.writeFileSync(storeFile, JSON.stringify([disputedBounty()]), 'utf8');
   process.env.BOUNTY_STORE_PATH = storeFile;
   process.env.NODE_ENV = 'test';
@@ -79,12 +82,10 @@ afterEach(() => {
   delete process.env.BOUNTY_STORE_PATH;
   delete process.env.NODE_ENV;
   vi.resetModules();
-  for (const file of [storeFile, storeFile.replace(/\.json$/i, '.audit.json')]) {
-    try {
-      fs.unlinkSync(file);
-    } catch {
-      /* best-effort */
-    }
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {
+    /* best-effort */
   }
 });
 
