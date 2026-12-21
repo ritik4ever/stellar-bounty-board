@@ -6,6 +6,7 @@ import { sendNotification, type NotificationRecipient } from './notificationServ
 import { logger, logStructured } from '../logger';
 import { getCache, type CacheAdapter } from './cache';
 import { getServicesConfig } from './config';
+import { getPublicConfig } from '../config';
 import { BountyTransitionConflictError, wrapServiceError } from './errors';
 import { bountiesCreatedTotal, bountiesReleasedTotal } from '../metrics';
 import { validateGithubPrUrlForRepo } from '../validation/prUrl';
@@ -1712,6 +1713,7 @@ export async function cancelBounty(
  * @throws {Error} If the bounty is not found.
  * @throws {Error} If the contributor address does not match the bounty's contributor.
  * @throws {Error} If the bounty status is not "submitted".
+ * @throws {Error} If the dispute creation window (DISPUTE_CREATION_WINDOW_SECONDS) has elapsed since submission.
  */
 export async function disputeBounty(
   id: string,
@@ -1721,6 +1723,7 @@ export async function disputeBounty(
   return withStoreLock(async () => {
     const records = listBounties();
     const bounty = findBounty(records, id);
+    const now = nowInSeconds();
 
     if (bounty.status !== 'submitted') {
       throw new Error('Only submitted bounties can be disputed.');
@@ -1729,7 +1732,21 @@ export async function disputeBounty(
       throw new Error('Only the contributor who submitted this bounty can dispute it.');
     }
 
-    const now = nowInSeconds();
+    // A dispute may only be raised within the configured dispute creation
+    // window after submission. When DISPUTE_CREATION_WINDOW_SECONDS is unset
+    // (0) no window applies, preserving the previous behavior of allowing
+    // disputes at any time.
+    const { disputeCreationWindowSeconds } = getPublicConfig();
+    if (
+      disputeCreationWindowSeconds > 0 &&
+      bounty.submittedAt &&
+      now - bounty.submittedAt > disputeCreationWindowSeconds
+    ) {
+      throw new Error(
+        `Dispute window has expired; disputes must be raised within ${disputeCreationWindowSeconds} seconds of submission.`
+      );
+    }
+
     const updated: BountyRecord = {
       ...bounty,
       status: 'disputed',
