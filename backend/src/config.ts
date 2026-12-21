@@ -125,6 +125,17 @@ export interface PublicConfig {
   disputeWindowSeconds: number;
 
   /**
+   * Maximum seconds after submission within which a contributor may raise a
+   * dispute. When `0` (the default), no creation window is enforced and
+   * disputes may be raised at any time while the bounty is submitted,
+   * preserving previous behavior.
+   *
+   * Source: `DISPUTE_CREATION_WINDOW_SECONDS`. Default: `0`. Floored to an
+   * integer; non-numeric or negative values fall back to `0`.
+   */
+  disputeCreationWindowSeconds: number;
+
+  /**
    * Minimum bounty amount in the bounty token.
    * Enforced by `validateBountyAmount` in the API layer.
    *
@@ -334,6 +345,13 @@ export function getPublicConfig(): PublicConfig {
     return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
   })();
 
+  const disputeCreationWindowSeconds = (() => {
+    const raw = process.env.DISPUTE_CREATION_WINDOW_SECONDS;
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+  })();
+
   const minBountyAmount = (() => {
     const raw = process.env.MIN_BOUNTY_AMOUNT;
     if (!raw) return 1;
@@ -375,6 +393,7 @@ export function getPublicConfig(): PublicConfig {
   return {
     feeBps,
     disputeWindowSeconds,
+    disputeCreationWindowSeconds,
     minBountyAmount,
     maxBountyAmount,
     supportedTokens,

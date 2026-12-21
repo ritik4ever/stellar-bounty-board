@@ -86,6 +86,7 @@ import { requireJsonContentType } from './middleware/contentType';
 import { enforceBodyLimit, DEFAULT_BODY_LIMIT } from './middleware/bodyLimit';
 import { maintainerLimiter } from './middleware/maintainerLimiter';
 import { logger } from './logger';
+import { redactReference } from './services/stateUpdateTrace';
 import rateLimit from 'express-rate-limit';
 import { createAdminApiKeyAuthMiddleware } from './middleware/adminAuth';
 import {
@@ -1737,6 +1738,8 @@ app.post(
   createStellarSignatureAuthMiddleware(),
   validateBody(disputeBountySchema),
   async (req: Request, res: Response) => {
+    const log = req.log ?? logger;
+    const requestId = redactReference(req.requestId);
     try {
       const bounty = await disputeBounty(
         parseId(req.params.id),
@@ -1744,8 +1747,49 @@ app.post(
         req.body.reason
       );
 
+      log.info(
+        {
+          operation: 'disputeBounty',
+          bountyId: bounty.id,
+          requestId,
+          actor: bounty.contributor,
+          reason: req.body.reason,
+          status: bounty.status,
+          disputedAt: bounty.disputedAt,
+        },
+        'dispute_created'
+      );
+
       res.json({ data: bounty });
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const late = message.includes('Dispute window has expired');
+
+      if (late) {
+        log.warn(
+          {
+            operation: 'disputeBounty',
+            bountyId: req.params.id,
+            requestId,
+            actor: req.body.contributor,
+            outcome: 'late_dispute',
+          },
+          'dispute_window_expired'
+        );
+      } else {
+        log.warn(
+          {
+            operation: 'disputeBounty',
+            bountyId: req.params.id,
+            requestId,
+            actor: req.body.contributor,
+            outcome: 'rejected',
+            reason: message,
+          },
+          'dispute_rejected'
+        );
+      }
+
       sendError(res, req, error);
     }
   }
