@@ -135,7 +135,7 @@ This matrix covers every numbered item in [`docs/wave-5.md`](docs/wave-5.md). â€
 | 19 | Graceful shutdown / stop expiration job | No direct match | Lifecycle and reliability work. |
 | 20 | Zod validation for expiration settings | Direct: 1 | Validate environment values and reject invalid configuration at startup. |
 | 21 | On-chain deadline enforcement | Related: 1, 2 | Validate deadline inputs and enforce authorized state transitions in contract logic. |
-| 22 | `dispute_bounty` / arbiter resolution | Related: 2 | Review arbiter authorization and ensure only permitted actors can resolve disputes. |
+| 22 | `dispute_bounty` / arbiter resolution | Related: 2 | Review arbiter authorization and ensure only permitted actors can resolve disputes. Backend `POST /api/bounties/:id/resolve-dispute` requires an `ARBITER_ADDRESS` signature bound to the bounty/repository and decision; unsigned or conflicting rulings cannot change state. |
 | 23 | Contract state-transition events | Related: 5 | Ensure emitted event data does not contain secrets; events are generally public. |
 | 24 | Fuzz invalid state transitions | Related: 1, 2 | Test invalid inputs and unauthorized/invalid transitions. |
 | 25 | Refund after deadline test | Related: 1, 2 | Verify deadline validation and authorization for refunds. |

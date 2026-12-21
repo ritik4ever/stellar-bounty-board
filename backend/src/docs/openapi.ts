@@ -463,6 +463,13 @@ registry.registerPath({
   path: "/api/bounties/{id}/resolve-dispute",
   tags: ["Bounties"],
   summary: "Resolve a bounty dispute",
+  description:
+    "Resolves a disputed bounty as the configured arbiter. `release: true` pays the stored " +
+    "contributor; `release: false` refunds the maintainer. Requires `x-stellar-public-key` and " +
+    "`x-stellar-signature` headers proving possession of `ARBITER_ADDRESS`. The signed body must " +
+    "include `action`, `bountyId`, `repo`, `issueNumber`, and a fresh `timestamp` so a ruling " +
+    "cannot be replayed against another bounty or have its decision changed. Once resolved, a " +
+    "conflicting resolution is rejected. Rate-limited to 10 requests per IP per minute.",
   request: {
     params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),
     body: jsonBody(resolveDisputeBountySchema),
@@ -470,6 +477,10 @@ registry.registerPath({
   responses: {
     200: bountyDataResponse("Dispute resolved."),
     400: errorResponse("Bounty is not disputed or the resolution is invalid."),
+    401: errorResponse("Arbiter signature is missing, invalid, stale, or replayed."),
+    403: errorResponse("Signed repository identity does not match the bounty."),
+    429: errorResponse("Dispute resolution rate limit exceeded."),
+    500: errorResponse("ARBITER_ADDRESS is not configured."),
   },
 });
 
