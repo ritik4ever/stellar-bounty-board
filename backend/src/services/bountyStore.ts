@@ -1799,8 +1799,7 @@ export async function disputeBounty(
  * @param {string} [txHash] - Optional Stellar transaction hash for the payment
  * @returns {Promise<BountyRecord>} The resolved bounty record with final status
  * @throws {Error} If bounty is not in "disputed" status
- * @throws {Error} If arbiter address is empty
- * @throws {Error} If resolution is not "release" or "refund"
+ * @throws {Error} If ARBITER_ADDRESS is not configured or does not match `arbiter`
  * @throws {Error} When store lock times out or bounty is not found
  */
 export async function resolveDisputeBounty(
@@ -1817,8 +1816,13 @@ export async function resolveDisputeBounty(
       throw new Error('Only disputed bounties can be resolved.');
     }
 
+    // Fail closed: without a configured arbiter there is no authority that can
+    // legally move escrowed funds, so no caller may resolve a dispute.
     const configuredArbiter = process.env.ARBITER_ADDRESS?.trim();
-    if (configuredArbiter && arbiter !== configuredArbiter) {
+    if (!configuredArbiter) {
+      throw new Error('Arbiter is not configured.');
+    }
+    if (arbiter !== configuredArbiter) {
       throw new Error('Only the configured arbiter can resolve disputes.');
     }
 

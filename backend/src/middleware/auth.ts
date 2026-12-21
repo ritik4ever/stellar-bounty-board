@@ -6,6 +6,8 @@ const HEADER_SIGNATURE = 'x-stellar-signature';
 const HEADER_PUBLIC_KEY = 'x-stellar-public-key';
 const ENV_PUBLIC_KEY = 'MAINTAINER_PUBLIC_KEY';
 const ENV_PUBLIC_KEYS = 'MAINTAINER_PUBLIC_KEYS';
+const ENV_ARBITER_ADDRESS = 'ARBITER_ADDRESS';
+const ARBITER_RESOLUTION_ACTION = 'resolve_dispute';
 
 interface RawBodyRequest extends Request {
   rawBody?: Buffer;
@@ -364,6 +366,125 @@ export function createStellarSignatureAuthMiddleware(): RequestHandler {
       }
     }
 
+    next();
+  };
+}
+
+/**
+ * Authorizes an arbiter's dispute resolution on an existing bounty.
+ *
+ * Unlike maintainer actions, a resolution decides who receives the escrowed
+ * funds: `release: true` pays the stored contributor, `release: false` refunds
+ * the maintainer. The caller must therefore prove possession of the single
+ * configured arbiter key, and the proof must be bound to the exact bounty and
+ * decision being made.
+ *
+ * Checks, in order, responding 401 on the first failure unless noted:
+ *  1. `ARBITER_ADDRESS` is configured. Responds 500 if it is not (fail closed).
+ *  2. `x-stellar-signature` and `x-stellar-public-key` headers are present.
+ *  3. The public key equals the configured arbiter address.
+ *  4. `body.action === 'resolve_dispute'`, `body.bountyId === req.params.id`,
+ *     `body.arbiter` equals the signer, `body.timestamp` is a Unix-seconds
+ *     number within 60s of server time, and `body.release` is a boolean.
+ *  5. `body.repo` / `body.issueNumber` match the stored bounty's repository
+ *     identity. Responds 403 on mismatch, so a signature cannot be replayed
+ *     against a different repository or issue.
+ *  6. The signature has not been used recently (replay protection).
+ *  7. The signature verifies over the raw request body via
+ *     {@link verifyStellarSignature}. Changing `release`, `arbiter`, the
+ *     repository identity, or any other signed field invalidates it.
+ *
+ * This middleware is deliberately *not* skipped in `NODE_ENV=test`: an
+ * unsigned or forged resolution must never be able to change a bounty state
+ * or record a payout, including in tests. On success it sets
+ * `req.signerPublicKey` and calls `next()`.
+ *
+ * Concurrency: replay protection uses the same module-level in-memory cache as
+ * {@link createStellarSignatureAuthMiddleware}, with a namespaced key so an
+ * arbiter signature can never satisfy a maintainer route (or vice versa).
+ *
+ * @returns A synchronous Express middleware.
+ */
+export function createArbiterResolutionAuthMiddleware(): RequestHandler {
+  return (req, res, next) => {
+    const configuredArbiter = process.env[ENV_ARBITER_ADDRESS]?.trim();
+    if (!configuredArbiter) {
+      res.status(500).json({ error: 'Server arbiter public key configuration is missing.' });
+      return;
+    }
+
+    const signatureHeader = normalizeHeaderValue(req.header(HEADER_SIGNATURE));
+    const publicKeyHeader = normalizeHeaderValue(req.header(HEADER_PUBLIC_KEY));
+
+    if (!signatureHeader) {
+      res.status(401).json({ error: `Missing ${HEADER_SIGNATURE} header.` });
+      return;
+    }
+    if (!publicKeyHeader) {
+      res.status(401).json({ error: `Missing ${HEADER_PUBLIC_KEY} header.` });
+      return;
+    }
+    if (publicKeyHeader !== configuredArbiter) {
+      res.status(401).json({ error: 'Unauthorized Stellar public key.' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    if (body.action !== ARBITER_RESOLUTION_ACTION) {
+      res.status(401).json({ error: 'Invalid or missing action in request body.' });
+      return;
+    }
+    if (typeof body.bountyId !== 'string' || body.bountyId !== req.params.id) {
+      res.status(401).json({ error: 'Request bountyId does not match the request path.' });
+      return;
+    }
+    if (typeof body.arbiter !== 'string' || body.arbiter.trim() !== publicKeyHeader) {
+      res.status(401).json({ error: 'Request arbiter does not match the signer public key.' });
+      return;
+    }
+    if (typeof body.release !== 'boolean') {
+      res.status(401).json({ error: 'Invalid or missing release decision in request body.' });
+      return;
+    }
+    if (typeof body.timestamp !== 'number' || !Number.isFinite(body.timestamp)) {
+      res.status(401).json({ error: 'Invalid or missing timestamp in request body.' });
+      return;
+    }
+    const now = Math.floor(Date.now() / 1000);
+    if (Math.abs(now - body.timestamp) > 60) {
+      res.status(401).json({ error: 'Signature timestamp has expired or is invalid.' });
+      return;
+    }
+
+    let storedBounty: ReturnType<typeof listBounties>[number] | undefined;
+    try {
+      storedBounty = listBounties().find((bounty) => bounty.id === req.params.id);
+    } catch {
+      // Store lookup failures are handled by the route/service; do not bypass
+      // authorization on a transient read error.
+    }
+    if (
+      storedBounty &&
+      (body.repo !== storedBounty.repo || Number(body.issueNumber) !== storedBounty.issueNumber)
+    ) {
+      res.status(403).json({ error: 'Request repository identity does not match the bounty.' });
+      return;
+    }
+
+    const nonceKey = `arbiter:${signatureHeader}`;
+    nonceCache.cleanup();
+    if (nonceCache.has(nonceKey)) {
+      res.status(401).json({ error: 'Replay attack detected: signature already processed.' });
+      return;
+    }
+
+    if (!verifyStellarSignature(publicKeyHeader, getRequestPayload(req), signatureHeader)) {
+      res.status(401).json({ error: 'Invalid Stellar signature.' });
+      return;
+    }
+    nonceCache.add(nonceKey, 60 * 1000);
+
+    req.signerPublicKey = publicKeyHeader;
     next();
   };
 }

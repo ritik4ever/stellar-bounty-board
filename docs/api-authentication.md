@@ -9,8 +9,9 @@ verification and the planned SEP-10 challenge flow.
 ## 1. Wallet-Authenticated Maintainer Actions (Active)
 
 Maintainer actions (`create`, `release`, `refund`, `cancel`, `notes`, `extend-deadline`)
-require cryptographic proof of caller identity via Stellar wallet signatures. This prevents
-unauthorized callers from manipulating bounties even if the backend is exposed directly.
+and arbiter dispute resolutions require cryptographic proof of caller identity via
+Stellar wallet signatures. This prevents unauthorized callers from manipulating
+bounties or recording a payout even if the backend is exposed directly.
 
 ### Required HTTP Headers
 
@@ -75,12 +76,76 @@ replay is limited to the same signer and identical validated request body.
 
 ### Test Mode Enforcement
 
-In standard unit tests (`NODE_ENV === "test"`), signature checks can be bypassed for convenience.
-To enforce signature validation during tests, set:
+In standard unit tests (`NODE_ENV === "test"`), maintainer signature checks can be bypassed for convenience.
+To enforce maintainer signature validation during tests, set:
 
 ```bash
 export STELLAR_AUTH_ENFORCED="true"
 ```
+
+Dispute resolution is exempt from this bypass: the arbiter authorization below
+runs in every environment, including tests, so an unsigned ruling can never
+change a bounty or record a payout.
+
+## 1b. Arbiter Dispute Resolution (Active)
+
+`POST /api/bounties/:id/resolve-dispute` decides who receives escrowed funds:
+`release: true` pays the stored contributor, `release: false` refunds the
+maintainer. The rule is a single configured key, `ARBITER_ADDRESS`. The
+backend now proves possession of that key before touching the bounty.
+
+### Signed payload
+
+The client sends the same `x-stellar-public-key` and `x-stellar-signature`
+headers as maintainer actions. The `x-stellar-public-key` must equal
+`ARBITER_ADDRESS`, and the signature is verified over the raw JSON body.
+The body must contain:
+
+| Field            | Rule                                                                 |
+| ---------------- | -------------------------------------------------------------------- |
+| `action`         | Literal `resolve_dispute`                                            |
+| `bountyId`       | Equal to the `:id` path parameter                                    |
+| `repo`           | Equal to the bounty's stored repository                              |
+| `issueNumber`    | Equal to the bounty's stored issue number                            |
+| `arbiter`        | Equal to the signer / `ARBITER_ADDRESS`                              |
+| `release`        | Boolean decision; changing it invalidates the signature              |
+| `timestamp`      | Unix seconds, within ±60 s of server time                            |
+| `transactionHash`| Optional 64-character hex payout hash                                |
+
+Example:
+
+```typescript
+const payload = JSON.stringify({
+  action: 'resolve_dispute',
+  bountyId: 'BNT-0001',
+  repo: 'owner/repo',
+  issueNumber: 42,
+  arbiter: arbiterPublicKey,
+  release: true,
+  timestamp: Math.floor(Date.now() / 1000),
+  transactionHash: 'a'.repeat(64),
+});
+const { signature } = await signMessage(payload);
+
+await fetch(`/api/bounties/BNT-0001/resolve-dispute`, {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'x-stellar-public-key': arbiterPublicKey,
+    'x-stellar-signature': signature,
+  },
+  body: payload,
+});
+```
+
+Binding `bountyId`, `repo`, `issueNumber`, `arbiter`, and `release` into the
+signed payload prevents a ruling from being replayed against another bounty,
+with a different repository, or with the opposite payout decision. Signatures
+are also cached for 60 s to block replays. If `ARBITER_ADDRESS` is missing the
+endpoint fails closed with HTTP 500; missing, invalid, stale, or replayed
+signatures return HTTP 401, and a repository mismatch returns HTTP 403. A
+bounty that has already been resolved cannot be changed by a second,
+conflicting ruling (HTTP 400).
 
 ---
 

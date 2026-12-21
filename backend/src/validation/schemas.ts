@@ -221,11 +221,17 @@ export const disputeBountySchema = z
 /**
  * Request body for an arbiter resolving a dispute. `release: true` pays the
  * contributor; `false` resolves in the maintainer's favour.
+ *
+ * `arbiter`, `release`, `action`, `bountyId`, `repo`, `issueNumber`, and
+ * `timestamp` form the signed payload. The arbiter middleware requires the
+ * identity and freshness fields on every resolution; they are optional here
+ * only so the schema remains compatible with callers that rely on the older,
+ * minimal body shape.
  */
 export const resolveDisputeBountySchema = z
   .object({
     arbiter: stellarAccountSchema.openapi({
-      description: 'Stellar public key of the arbiter resolving the dispute.',
+      description: 'Stellar public key of the arbiter resolving the dispute. Must match the signer.',
     }),
     release: z.boolean().openapi({
       example: true,
@@ -240,6 +246,33 @@ export const resolveDisputeBountySchema = z
         example: '0'.repeat(64),
         description: 'Optional transaction hash for the resolution payout.',
       }),
+    action: z
+      .literal('resolve_dispute')
+      .optional()
+      .openapi({ example: 'resolve_dispute', description: 'Signed action identifier.' }),
+    bountyId: bountyIdSchema.optional().openapi({
+      example: 'BNT-0001',
+      description: 'Must match the bounty id in the request path.',
+    }),
+    repo: z
+      .string()
+      .trim()
+      .regex(REPO_REGEX, 'Repo must look like owner/repository.')
+      .optional()
+      .openapi({
+        example: 'owner/repo',
+        description: 'Must match the repository recorded on the bounty.',
+      }),
+    issueNumber: z.coerce
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .openapi({ example: 42, description: 'Must match the issue number recorded on the bounty.' }),
+    timestamp: z.number().int().optional().openapi({
+      example: 1710010800,
+      description: 'Unix seconds when the payload was signed (within 60s of server time).',
+    }),
   })
   .openapi('ResolveDisputeBountyRequest');
 

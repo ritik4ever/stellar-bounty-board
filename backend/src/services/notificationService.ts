@@ -486,10 +486,12 @@ export async function sendNotification(
 
     logStructured('warn', 'notification_input_rejected', {
       event: safeEvent,
-      issues: validation.error.issues.map((issue) => ({
-        path: issue.path.join('.'),
-        message: issue.message,
-      })),
+      issues: JSON.stringify(
+        validation.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        }))
+      ),
     });
     return { event: safeEvent, channel, outcomes: failedOutcomes };
   }
@@ -602,10 +604,12 @@ export async function resumePendingNotificationDeliveries(): Promise<Notificatio
       logStructured('warn', 'notification_delivery_resume_rejected', {
         deliveryId:
           typeof entry?.deliveryId === 'string' ? sanitizeHeaderValue(entry.deliveryId, 128) : '<invalid>',
-        issues: validated.error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        })),
+        issues: JSON.stringify(
+          validated.error.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message,
+          }))
+        ),
       });
       continue;
     }
