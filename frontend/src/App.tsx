@@ -37,7 +37,7 @@ import {
 import { useFreighter } from './hooks/useFreighter';
 import FreighterConnectButton from './components/FreighterConnectButton';
 import { statusCopy, actionCopy, readInitialFilters, buildFilterQueryParams } from './constants';
-import { debounce, formatCurrencyInput, parseCurrencyInput } from './utils';
+import { debounce, formatCurrencyInput, parseCurrencyInput, type SortOption } from './utils';
 import { type Bounty, type BountyStatus, type CreateBountyPayload, type OpenIssue } from './types';
 
 import BountyCard from './BountyCard';
@@ -55,6 +55,15 @@ import { useI18n, LanguageSwitcher } from './i18n/I18nContext';
 
 const DARK_MODE_KEY = 'stellar-bounty-board-theme';
 const BOUNTIES_PER_PAGE = 10;
+
+const SORT_OPTION_LABELS: Record<SortOption, string> = {
+  newest: 'Newest first',
+  oldest: 'Oldest first',
+  'reward-high': 'Highest reward',
+  'reward-low': 'Lowest reward',
+  'deadline-soonest': 'Soonest deadline',
+  'deadline-latest': 'Latest deadline',
+};
 
 function useDarkMode() {
   const [dark, setDark] = useState<boolean>(() => {
@@ -250,8 +259,12 @@ function App() {
     );
   }, []);
 
+  const latestRequestIdRef = useRef(0);
+  const [staleResponseNotice, setStaleResponseNotice] = useState<string | null>(null);
+
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
+      const requestId = ++latestRequestIdRef.current;
       const repoRouteMatch = pathname.match(/^\/repo\/([^/]+)\/([^/]+)$/);
       const effectiveRepo = repoRouteMatch
         ? `${decodeURIComponent(repoRouteMatch[1] ?? '')}/${decodeURIComponent(repoRouteMatch[2] ?? '')}`
@@ -279,6 +292,11 @@ function App() {
         ),
         listOpenIssues(signal),
       ]);
+      if (signal?.aborted || requestId !== latestRequestIdRef.current) {
+        setStaleResponseNotice('Ignored outdated results for previous filters.');
+        return;
+      }
+      setStaleResponseNotice(null);
       setBounties(bountyData.data);
       setTotalBounties(bountyData.total);
       setHasMoreBounties(bountyData.hasMore);
@@ -749,6 +767,70 @@ function App() {
     maxReward !== '' ||
     repoFilter !== '';
 
+  const handleResetFilters = useCallback(() => {
+    setPage(1);
+    setSearchQuery('');
+    setDebouncedSearchQuery('');
+    setStatusFilter('all');
+    setMinReward('');
+    setMaxReward('');
+    setRepoFilter('');
+    setTokenFilter('');
+    setSortOption('newest');
+    setSortDirection('desc');
+    setStaleResponseNotice(null);
+    searchInputRef.current?.focus();
+  }, []);
+
+  const totalPages = Math.max(1, Math.ceil(totalBounties / BOUNTIES_PER_PAGE));
+
+  const filterStatusAnnouncement = useMemo(() => {
+    if (loading) {
+      return 'Loading bounties...';
+    }
+    const trimmedQuery = debouncedSearchQuery.trim();
+    const statusLabel =
+      statusFilter === 'all' ? 'All' : statusCopy[statusFilter]?.label || statusFilter;
+    const sortLabel = SORT_OPTION_LABELS[sortOption];
+    const parts: string[] = [];
+
+    if (filteredBounties.length === 0) {
+      if (trimmedQuery) {
+        parts.push(`No bounties found for "${trimmedQuery}". 0 visible bounties.`);
+      } else {
+        parts.push('0 visible bounties.');
+      }
+    } else {
+      parts.push(
+        `Showing ${filteredBounties.length} of ${totalBounties} ${totalBounties === 1 ? 'bounty' : 'bounties'}.`
+      );
+      if (!hasMoreBounties) {
+        parts.push(`Final page (page ${page} of ${totalPages}).`);
+      }
+    }
+
+    parts.push(`Status: ${statusLabel}.`);
+    parts.push(`Sort: ${sortLabel}.`);
+    if (trimmedQuery) {
+      parts.push(`Query: "${trimmedQuery}".`);
+    }
+    if (staleResponseNotice) {
+      parts.push(staleResponseNotice);
+    }
+    return parts.join(' ');
+  }, [
+    loading,
+    debouncedSearchQuery,
+    statusFilter,
+    sortOption,
+    filteredBounties.length,
+    totalBounties,
+    hasMoreBounties,
+    page,
+    totalPages,
+    staleResponseNotice,
+  ]);
+
   const { emptyStateHeading, emptyStateMessage } = useMemo(() => {
     if (debouncedSearchQuery.trim()) {
       return {
@@ -1110,11 +1192,17 @@ function App() {
                 </div>
               )}
 
-              <div className="board-filters">
+              <div
+                className="board-filters"
+                role="region"
+                aria-label="Bounty board filters"
+              >
                 <div className="search-box">
-                  <Search size={18} />
+                  <Search size={18} aria-hidden="true" />
                   <input
                     ref={searchInputRef}
+                    type="search"
+                    aria-label="Search bounties"
                     placeholder="Search by repo, title, or label..."
                     value={searchQuery}
                     onChange={(e) => {
@@ -1122,11 +1210,32 @@ function App() {
                       setSearchQuery(e.target.value);
                     }}
                   />
+                  {searchQuery !== '' && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setPage(1);
+                        setSearchQuery('');
+                        setDebouncedSearchQuery('');
+                        searchInputRef.current?.focus();
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
-                <div className="filter-chips">
+                <div
+                  className="filter-chips"
+                  role="group"
+                  aria-label="Filter by bounty status"
+                >
                   {contributorStatuses.map((status) => (
                     <button
                       key={status}
+                      type="button"
+                      aria-pressed={statusFilter === status}
                       className={`filter-chip ${statusFilter === status ? 'active' : ''}`}
                       title={
                         status === 'all'
@@ -1153,10 +1262,70 @@ function App() {
                     title="View bounty status glossary and lifecycle explanations"
                     data-testid="status-glossary-toggle"
                   >
-                    <HelpCircle size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                    <HelpCircle size={13} aria-hidden="true" style={{ marginRight: 4, verticalAlign: 'middle' }} />
                     Status Guide
                   </button>
                 </div>
+
+                <div
+                  className="sort-filter"
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}
+                >
+                  <label
+                    htmlFor="bounty-sort-select"
+                    className="meta-label"
+                    style={{ fontSize: '12px', fontWeight: 600 }}
+                  >
+                    Sort by:
+                  </label>
+                  <select
+                    id="bounty-sort-select"
+                    aria-label="Sort bounties"
+                    value={sortOption}
+                    onChange={(e) => {
+                      const nextOption = e.target.value as SortOption;
+                      setPage(1);
+                      setSortOption(nextOption);
+                      setSortDirection(
+                        nextOption === 'reward-low' ||
+                          nextOption === 'deadline-soonest' ||
+                          nextOption === 'oldest'
+                          ? 'asc'
+                          : 'desc'
+                      );
+                    }}
+                  >
+                    {(Object.entries(SORT_OPTION_LABELS) as Array<[SortOption, string]>).map(
+                      ([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      )
+                    )}
+                  </select>
+                  {(hasActiveFilters || sortOption !== 'newest') && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={handleResetFilters}
+                      data-testid="reset-all-filters-btn"
+                      style={{ fontSize: '12px', padding: '2px 6px', color: 'var(--muted)' }}
+                    >
+                      Reset filters
+                    </button>
+                  )}
+                </div>
+
+                <p
+                  className="meta-label board-filters__status"
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  data-testid="filter-status-announcement"
+                  style={{ fontSize: '12px', marginTop: '8px', marginBottom: 0 }}
+                >
+                  {filterStatusAnnouncement}
+                </p>
 
                 <div
                   className="reward-range-filter"
@@ -1302,12 +1471,7 @@ function App() {
                   message={emptyStateMessage}
                   hasFilters={hasActiveFilters}
                   data-testid="empty-state"
-                  onClearFilters={() => {
-                    setSearchQuery('');
-                    setStatusFilter('all');
-                    setMinReward('');
-                    setMaxReward('');
-                  }}
+                  onClearFilters={handleResetFilters}
                 />
               )}
               <nav className="pagination-controls" aria-label="Bounty pages">
