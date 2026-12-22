@@ -33,6 +33,18 @@ export default function DisputePanel({
 
   const nowSeconds = Math.floor(Date.now() / 1000);
   const isWithinWindow = bounty.deadlineAt ? nowSeconds <= bounty.deadlineAt : true;
+  const secondsToDeadline = bounty.deadlineAt ? bounty.deadlineAt - nowSeconds : null;
+  const boundaryStateLabel =
+    secondsToDeadline === null
+      ? 'No deadline configured — arbiter resolution permitted'
+      : secondsToDeadline < 0
+        ? 'Past deadline — arbiter resolution required'
+        : secondsToDeadline <= 86400
+          ? 'Near permitted resolution boundary (<= 24h remaining)'
+          : 'Within permitted resolution window';
+  const expectedArbiter = configuredArbiterAddress.trim();
+  const enteredArbiter = arbiterAddress.trim();
+  const isArbiterMatch = !expectedArbiter || enteredArbiter === expectedArbiter;
 
   // We only show this panel if the bounty is in 'submitted' or 'disputed' state
   if (bounty.status !== 'submitted' && bounty.status !== 'disputed') {
@@ -283,12 +295,57 @@ export default function DisputePanel({
             </div>
           </div>
 
-          <div className="dispute-panel__resolution-box">
+            <div className="dispute-panel__resolution-box">
             <h4 className="dispute-panel__subheading">Arbiter Resolution Actions</h4>
             <p className="dispute-panel__subtext">
               As an authorized arbiter, evaluate the submission deliverables against the bounty
               criteria and choose a resolution below.
             </p>
+
+            <div
+              className="dispute-panel__boundary-summary"
+              data-testid="dispute-boundary-summary"
+              aria-label="Dispute resolution boundary and pre-action details"
+            >
+              <div className="dispute-panel__row">
+                <span className="meta-label">Resolution boundary:</span>
+                <strong data-testid="dispute-boundary-state">
+                  {boundaryStateLabel}
+                  {bounty.deadlineAt ? ` (${formatTimestamp(bounty.deadlineAt)})` : ''}
+                </strong>
+              </div>
+              <div className="dispute-panel__row">
+                <span className="meta-label">Authorized arbiter:</span>
+                <code data-testid="dispute-authorized-arbiter">
+                  {expectedArbiter || 'Configured contract arbiter (G... 56-char key)'}
+                </code>
+              </div>
+              <div className="dispute-panel__row">
+                <span className="meta-label">Accepted values:</span>
+                <span data-testid="dispute-accepted-values">
+                  Arbiter key: G... (56 chars) · Tx hash: 64-char hex (optional) · Decision:
+                  Release to Contributor or Refund to Maintainer
+                </span>
+              </div>
+              <div className="dispute-panel__row">
+                <span className="meta-label">Escrow destinations:</span>
+                <div className="dispute-panel__destinations" data-testid="dispute-escrow-destinations">
+                  <span>
+                    <strong>Release to Contributor:</strong> {bounty.amount} {bounty.tokenSymbol}{' '}
+                    &rarr; <code>{bounty.contributor || 'N/A'}</code>
+                  </span>
+                  <span>
+                    <strong>Refund to Maintainer:</strong> {bounty.amount} {bounty.tokenSymbol}{' '}
+                    &rarr; <code>{bounty.maintainer}</code>
+                  </span>
+                </div>
+              </div>
+              {expectedArbiter && enteredArbiter && !isArbiterMatch && (
+                <div className="dispute-panel__boundary-warning" role="note">
+                  Entered arbiter key does not match the configured contract arbiter.
+                </div>
+              )}
+            </div>
 
             <div className="form-group">
               <label htmlFor="arbiter-address-input" className="meta-label">
