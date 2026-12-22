@@ -79,6 +79,27 @@ The wallet double only accepts the validated maintainer key, and the API double
 asserts `x-stellar-public-key`, the signed payload, and the signature header on
 release. A mismatched signer therefore fails before any signature is produced.
 
+### Notification opt-in UI tests (#1819, SBB-2026-350)
+
+`frontend/src/NotificationSettingsPage.test.tsx` covers the notification opt-in
+controls with a wallet double (mocked `@stellar/freighter-api` driving the real
+`useWallet` hook) and an API double (mocked `getNotificationPreferences` and
+`updateNotificationPreferences`). No live funds or backend are used.
+
+The tests verify:
+
+- The current wallet address, loaded channels, event toggles, and email/webhook values render from the API response.
+- Opting out while a save request is pending does not send a duplicate PUT, keeps unrelated edits (email, webhook URL, event toggles) in the next payload, shows the in-flight saving state, and re-enables saving after the request resolves.
+- A failed preference retrieval after an account switch shows the non-blocking error banner while keeping the form usable; switching accounts again re-fetches preferences, clears the error, and applies the recovered state.
+- A late preference response from a previous wallet address is ignored after an account switch.
+
+Run this suite in isolation with:
+
+```bash
+cd frontend
+npx vitest run src/NotificationSettingsPage.test.tsx
+```
+
 ## Test File Conventions
 
 - Test files live next to the source they cover, mirrored under the `test/` folder.
