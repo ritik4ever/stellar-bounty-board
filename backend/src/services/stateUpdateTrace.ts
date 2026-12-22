@@ -34,6 +34,8 @@ export interface TransitionOptions {
   cursorRef?: string;
   /** Optional identifier for the worker executing the transition. */
   workerId?: string;
+  /** Optional request identifier used for redacted outcome correlation. */
+  requestId?: string;
   /** Optional custom trace emitter for capturing or redirecting trace logs. */
   trace?: StateUpdateTraceEmitter;
 }

@@ -484,6 +484,11 @@ registry.registerPath({
     "Only the maintainer address recorded on the bounty may call this endpoint. " +
     "Send the version you read in `expectedVersion` to make a race with a " +
     "reservation arrive as a defined `409` instead of a silent overwrite. " +
+    "Retrying with the transaction hash already stored in `refundedTxHash` returns the " +
+    "existing refunded bounty without another transition. Every store-level attempt emits a " +
+    "`bounty_refund_outcome` log record with a redacted `requestRef`, `status`/`escrowStatus`, " +
+    "the supplied and recorded transaction hashes, and outcome `success`, `rejected`, or " +
+    "`conflict` (a retry with a different transaction hash). " +
     "Rate-limited to **5 requests per IP per minute**.",
   request: {
     params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),

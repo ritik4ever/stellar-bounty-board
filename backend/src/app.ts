@@ -1613,8 +1613,8 @@ app.post(
     try {
       const rawKey = req.headers['idempotency-key'];
       const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
-      const rawRequestId = req.headers['x-request-id'];
-      const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
+      const requestId =
+        typeof req.requestId === 'string' && req.requestId.trim() ? req.requestId.trim() : undefined;
       const rawDeliveryId = req.headers['x-github-delivery'];
       const deliveryRef = (Array.isArray(rawDeliveryId) ? rawDeliveryId[0] : rawDeliveryId)?.trim();
       const eventRef = key || requestId || (typeof req.id === 'string' ? req.id : undefined);
@@ -1627,6 +1627,7 @@ app.post(
         {
           eventRef,
           deliveryRef,
+          requestId,
         }
       );
       res.json({ data: bounty });
@@ -1677,7 +1678,9 @@ app.post(
         const bounty =
           action === 'release'
             ? await releaseBounty(bountyId, maintainer, transactionHash)
-            : await refundBounty(bountyId, maintainer, transactionHash);
+            : await refundBounty(bountyId, maintainer, transactionHash, undefined, {
+                requestId: typeof req.requestId === 'string' ? req.requestId : undefined,
+              });
 
         results.push({ bountyId, success: true, status: bounty.status });
       } catch (error) {
