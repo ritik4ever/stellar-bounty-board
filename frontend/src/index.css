@@ -1732,6 +1732,26 @@ select {
   line-height: 1.55;
 }
 
+.submission-modal__linked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(54, 63, 59, 0.04);
+  font-size: 0.9rem;
+}
+
+.submission-modal__linked-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .submission-modal__form {
   display: grid;
   gap: 14px;

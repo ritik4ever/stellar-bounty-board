@@ -56,6 +56,24 @@ function validateUrl(value: string): string | null {
   }
 }
 
+function validatePrLink(value: string, bountyRepo: string): string | null {
+  const urlError = validateUrl(value);
+  if (urlError) return urlError;
+
+  try {
+    const url = new URL(value.trim());
+    if (url.hostname !== "github.com") return null;
+    const [owner, repo, segment] = url.pathname.split("/").filter(Boolean);
+    if (segment !== "pull" || !owner || !repo) return null;
+    if (`${owner}/${repo}` !== bountyRepo) {
+      return `PR must be in the linked bounty repository (${bountyRepo})`;
+    }
+    return null;
+  } catch {
+    return "Enter a valid URL (e.g. https://github.com/owner/repo/pull/1)";
+  }
+}
+
 export default function SubmissionChecklistModal({
   bounty,
   initialData,
@@ -144,13 +162,13 @@ export default function SubmissionChecklistModal({
     touched.prLink && !prLink.trim()
       ? "PR or demo link is required"
       : touched.prLink && prLink.trim()
-        ? validateUrl(prLink)
+        ? validatePrLink(prLink, bounty.repo)
         : null;
 
   const isValid =
     STELLAR_PUBLIC_KEY_REGEX.test(contributor.trim()) &&
     prLink.trim() !== "" &&
-    validateUrl(prLink) === null &&
+    validatePrLink(prLink, bounty.repo) === null &&
     allChecked;
 
   function handleSubmit(e: FormEvent) {
@@ -187,6 +205,11 @@ export default function SubmissionChecklistModal({
           Review the checklist below before submitting{" "}
           <strong>{bounty.title}</strong>. Required fields are marked with *.
         </p>
+
+        <div className="submission-modal__linked" data-testid="submission-linked-bounty">
+          <span className="submission-modal__linked-label">Linked bounty</span>
+          <strong>{bounty.repo} #{bounty.issueNumber}</strong>
+        </div>
 
         {error && <div className="error-banner" role="alert">{error}</div>}
 
@@ -225,7 +248,10 @@ export default function SubmissionChecklistModal({
               aria-describedby={prLinkError ? "prlink-error" : undefined}
               disabled={submitting}
             />
-            <small className="field-hint">Link to your PR, branch, or live demo</small>
+            <small className="field-hint">
+              Link to your PR, branch, or live demo
+              {bounty.repo ? ` — PRs must be in ${bounty.repo}` : ""}
+            </small>
             {prLinkError && (
               <small className="field-error" id="prlink-error">{prLinkError}</small>
             )}
