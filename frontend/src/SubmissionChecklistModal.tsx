@@ -33,11 +33,20 @@ export const CHECKLIST_ITEMS = [
 
 type ChecklistId = (typeof CHECKLIST_ITEMS)[number]["id"];
 
+export interface SubmissionRecovery {
+  code: string;
+  message: string;
+}
+
 interface Props {
   bounty: Bounty;
   initialData?: Partial<SubmissionFormData>;
   submitting: boolean;
   error: string | null;
+  recovery?: SubmissionRecovery | null;
+  recovering?: boolean;
+  onRecover?: () => void;
+  onDismissRecovery?: () => void;
   onSubmit: (data: SubmissionFormData) => void;
   onClose: () => void;
 }
@@ -61,9 +70,14 @@ export default function SubmissionChecklistModal({
   initialData,
   submitting,
   error,
+  recovery = null,
+  recovering = false,
+  onRecover,
+  onDismissRecovery,
   onSubmit,
   onClose,
 }: Props) {
+  const isBusy = submitting || recovering;
   const [contributor, setContributor] = useState(initialData?.contributor ?? bounty.contributor ?? "");
   const [prLink, setPrLink] = useState(initialData?.prLink ?? "");
   const [testsWritten] = useState(initialData?.testsWritten ?? false);
@@ -190,6 +204,45 @@ export default function SubmissionChecklistModal({
 
         {error && <div className="error-banner" role="alert">{error}</div>}
 
+        {recovery && (
+          <div
+            className="submission-modal__recovery"
+            role="region"
+            aria-label="Submission recovery"
+            data-testid="submission-recovery"
+          >
+            <p data-testid="submission-recovery-message">{recovery.message}</p>
+            <div className="submission-modal__recovery-actions">
+              {onRecover && (
+                <button
+                  type="button"
+                  className="primary-button"
+                  data-testid="submission-recover-btn"
+                  onClick={onRecover}
+                  disabled={isBusy}
+                >
+                  {recovering
+                    ? "Retrying..."
+                    : recovery.code === "RESERVATION_EXPIRED"
+                      ? "Re-reserve and retry"
+                      : "Retry submission"}
+                </button>
+              )}
+              {onDismissRecovery && (
+                <button
+                  type="button"
+                  className="ghost-button"
+                  data-testid="submission-edit-btn"
+                  onClick={onDismissRecovery}
+                  disabled={isBusy}
+                >
+                  Edit details
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <form className="submission-modal__form" onSubmit={handleSubmit} noValidate>
           {/* Contributor address */}
           <label>
@@ -204,7 +257,7 @@ export default function SubmissionChecklistModal({
               autoComplete="off"
               aria-invalid={Boolean(contributorError)}
               aria-describedby={contributorError ? "contributor-error" : undefined}
-              disabled={submitting}
+              disabled={isBusy}
             />
             <small className="field-hint">Your Stellar public key (starts with 'G', 56 characters)</small>
             {contributorError && (
@@ -223,7 +276,7 @@ export default function SubmissionChecklistModal({
               placeholder="https://github.com/owner/repo/pull/123"
               aria-invalid={Boolean(prLinkError)}
               aria-describedby={prLinkError ? "prlink-error" : undefined}
-              disabled={submitting}
+              disabled={isBusy}
             />
             <small className="field-hint">Link to your PR, branch, or live demo</small>
             {prLinkError && (
@@ -243,7 +296,7 @@ export default function SubmissionChecklistModal({
                 onChange={(value) =>
                   setChecklist((prev) => ({ ...prev, [item.id]: value }))
                 }
-                disabled={submitting}
+                disabled={isBusy}
                 label={item.label}
                 hint={item.id === "check-linked" ? `Issue #${bounty.issueNumber} in ${bounty.repo}` : item.hint}
               />
@@ -264,7 +317,7 @@ export default function SubmissionChecklistModal({
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Anything the maintainer should know about your approach, trade-offs, or follow-up work..."
               rows={3}
-              disabled={submitting}
+              disabled={isBusy}
             />
           </label>
 
@@ -273,15 +326,15 @@ export default function SubmissionChecklistModal({
               type="button"
               className="ghost-button"
               onClick={onClose}
-              disabled={submitting}
+              disabled={isBusy}
             >
               Cancel
             </button>
             <button
               type="submit"
               className="primary-button"
-              disabled={submitting || !isValid}
-              aria-disabled={submitting || !isValid}
+              disabled={isBusy || !isValid}
+              aria-disabled={isBusy || !isValid}
             >
               {submitting ? "Submitting..." : "Submit work"}
             </button>
@@ -293,7 +346,7 @@ export default function SubmissionChecklistModal({
           className="modal-close-btn"
           aria-label="Close"
           onClick={onClose}
-          disabled={submitting}
+          disabled={isBusy}
         >
           <X size={18} />
         </button>

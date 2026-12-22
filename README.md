@@ -92,6 +92,10 @@ are reported as down.
 
 If any component is `"down"`, the endpoint returns HTTP 503. Set `MAINTAINER_PUBLIC_KEY`, `ARBITER_ADDRESS`, and `SOROBAN_CONTRACT_ID` in your environment, and ensure the Soroban RPC URL is reachable.
 
+### PR submission recovery
+
+If a contributor's reservation expires during PR submission, `POST /api/bounties/:id/submit` returns `409` with `code: "RESERVATION_EXPIRED"`. The submission form preserves the entered contributor address, PR URL, checklist state, and notes, and offers **Re-reserve and retry** or **Edit details**. Retries reuse one idempotency key per distinct payload so a submission is not applied twice. See [docs/pr-submission-recovery.md](docs/pr-submission-recovery.md).
+
 ### Dispute lifecycle
 
 1. **Maintainer raises a dispute** — after the work is submitted, the maintainer can open a dispute within the on-chain dispute window.
@@ -110,6 +114,7 @@ Maintainers and arbiters interact directly with the arbitration flow through the
   - **Release to Contributor:** Releases escrowed funds to the contributor.
   - **Refund to Maintainer:** Refunds escrowed funds back to the creator.
   - Both actions call the backend API (`resolveDisputeBounty` / `POST /api/bounties/:id/resolve-dispute`) and contract endpoints, ensuring authenticated state transitions and on-chain auditability.
+  - The panel rejects a non-configured arbiter before calling the API, preserves the arbiter address and transaction hash after a confirmation timeout, and retries with the same idempotency key so a settlement is not submitted twice. See [docs/dispute-resolution-recovery.md](docs/dispute-resolution-recovery.md).
 
 ## Notifications & State Change Hooks
 
@@ -383,8 +388,11 @@ Routes:
     }
     ```
   - **Error Responses**:
+    - `400 Bad Request` — query parameters or request body supplied, or invalid repository configuration (`500`).
+    - `405 Method Not Allowed` — mutating methods are rejected; this endpoint is read-only.
     - `502 Bad Gateway` — upstream GitHub API unreachable or returned failure.
     - `429 Too Many Requests` — rate limit exceeded.
+  - **Observability and security**: structured logs include `repo`, `issueNumbers`, `cacheStatus` (`hit`/`miss`/`stale`), `cacheTtlMs` (10 minutes), and hashed request IDs. Pages from GitHub are followed (max 10), empty lists are cached, and `403` secondary rate limits serve stale cache when available. See [docs/open-issues-api.md](docs/open-issues-api.md).
 
 ### Refund request and responses
 

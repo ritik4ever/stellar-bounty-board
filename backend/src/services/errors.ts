@@ -63,7 +63,10 @@ export class ServiceDependencyError extends Error {
  * - `BOUNTY_STATE_CONFLICT`: the record is at the expected version but the
  *   transition is not legal from its current status.
  */
-export type BountyConflictCode = 'BOUNTY_VERSION_CONFLICT' | 'BOUNTY_STATE_CONFLICT';
+export type BountyConflictCode =
+  | 'BOUNTY_VERSION_CONFLICT'
+  | 'BOUNTY_STATE_CONFLICT'
+  | 'RESERVATION_EXPIRED';
 
 export interface BountyTransitionConflictOptions {
   code: BountyConflictCode;

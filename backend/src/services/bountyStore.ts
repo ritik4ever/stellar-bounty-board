@@ -1117,10 +1117,31 @@ export async function submitBounty(
 
   return withStoreLock(async () => {
     try {
+      const rawBountyBeforeNormalize = readStore().find((record) => record.id === id);
       const records = listBounties();
       const bounty = findBounty(records, id);
+      const now = nowInSeconds();
 
       if (bounty.status !== 'reserved') {
+        const reservationExpired =
+          rawBountyBeforeNormalize?.status === 'reserved' &&
+          ((typeof rawBountyBeforeNormalize.reservedAt === 'number' &&
+            typeof rawBountyBeforeNormalize.reservationTimeoutSeconds === 'number' &&
+            rawBountyBeforeNormalize.reservationTimeoutSeconds > 0 &&
+            now > rawBountyBeforeNormalize.reservedAt + rawBountyBeforeNormalize.reservationTimeoutSeconds) ||
+            bounty.status === 'expired' ||
+            bounty.status === 'open');
+
+        if (reservationExpired) {
+          throw new BountyTransitionConflictError({
+            code: 'RESERVATION_EXPIRED',
+            message:
+              'Your reservation expired before this submission was saved. Reserve the bounty again, then retry with your saved details.',
+            currentVersion: bounty.version,
+            currentStatus: bounty.status,
+          });
+        }
+
         throw new Error('Only reserved bounties can be submitted.');
       }
       if (bounty.contributor !== contributor) {
@@ -1129,7 +1150,6 @@ export async function submitBounty(
 
       await validateGithubPrUrlForRepo(submissionUrl, bounty.repo, bounty.issueNumber);
 
-      const now = nowInSeconds();
       const updated: BountyRecord = {
         ...bounty,
         status: 'submitted',

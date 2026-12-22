@@ -237,6 +237,14 @@ function App() {
   );
   const [submissionModalSubmitting, setSubmissionModalSubmitting] = useState(false);
   const [submissionModalError, setSubmissionModalError] = useState<string | null>(null);
+  const [submissionRecovery, setSubmissionRecovery] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
+  const [submissionRecovering, setSubmissionRecovering] = useState(false);
+  const submissionAttemptRef = useRef<{ key: string; fingerprint: string } | null>(null);
+  const submissionInFlightRef = useRef(false);
+  const submissionNeedsReserveRef = useRef(false);
   const submissionReturnFocusRef = useRef<HTMLElement | null>(null);
 
   // #829 — maintainer bulk-actions (multi-select release/refund)
@@ -466,39 +474,160 @@ function App() {
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSubmissionModalBounty(bounty);
     setSubmissionModalError(null);
+    setSubmissionRecovery(null);
     setSubmissionModalData(undefined);
+    submissionAttemptRef.current = null;
+    submissionNeedsReserveRef.current = false;
   }
 
   function closeSubmissionModal() {
     setSubmissionModalBounty(null);
     setSubmissionModalError(null);
+    setSubmissionRecovery(null);
+    setSubmissionModalData(undefined);
+    submissionAttemptRef.current = null;
+    submissionNeedsReserveRef.current = false;
     window.requestAnimationFrame(() => {
       submissionReturnFocusRef.current?.focus();
       submissionReturnFocusRef.current = null;
     });
   }
 
-  async function handleSubmissionConfirm(data: SubmissionFormData) {
-    if (!submissionModalBounty) return;
-    setSubmissionModalSubmitting(true);
+  function createSubmissionKey(): string {
+    return typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `submit-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  function submissionFingerprint(data: SubmissionFormData): string {
+    return JSON.stringify([data.contributor, data.prLink, data.notes]);
+  }
+
+  function ensureSubmissionAttemptKey(data: SubmissionFormData): string {
+    const fingerprint = submissionFingerprint(data);
+    if (
+      !submissionAttemptRef.current ||
+      submissionAttemptRef.current.fingerprint !== fingerprint
+    ) {
+      submissionAttemptRef.current = { key: createSubmissionKey(), fingerprint };
+    }
+    return submissionAttemptRef.current.key;
+  }
+
+  function classifySubmissionError(err: unknown): { code: string; message: string } {
+    const message = err instanceof Error ? err.message : 'Submission failed.';
+    const explicitCode =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : undefined;
+    const code =
+      explicitCode === 'RESERVATION_EXPIRED' || /reservation.*expired/i.test(message)
+        ? 'RESERVATION_EXPIRED'
+        : explicitCode ?? 'SUBMISSION_FAILED';
+    return { code, message };
+  }
+
+  function setSubmissionFailure(err: unknown) {
+    const { code, message } = classifySubmissionError(err);
+    setSubmissionModalError(message);
+    if (code === 'RESERVATION_EXPIRED') {
+      submissionNeedsReserveRef.current = true;
+      setSubmissionRecovery({
+        code,
+        message:
+          'Your reservation expired during submission. Your entered details are preserved. Re-reserve the bounty and retry, or edit the details before submitting again.',
+      });
+      return;
+    }
+    setSubmissionRecovery({
+      code,
+      message:
+        'The submission did not complete. Your entered details are preserved. Retry the submission or edit the details.',
+    });
+  }
+
+  async function ensureReservationForRetry(bountyId: string, contributor: string): Promise<void> {
+    const submitKey = submissionAttemptRef.current?.key ?? createSubmissionKey();
+    try {
+      await reserveBounty(bountyId, contributor, undefined, {
+        idempotencyKey: `reserve-retry:${submitKey}`,
+      });
+      submissionNeedsReserveRef.current = false;
+    } catch (err) {
+      let latest: Bounty | null = null;
+      try {
+        latest = await getBounty(bountyId);
+      } catch {
+        // Fall through to the original reservation error.
+      }
+      if (latest?.status === 'reserved' && latest.contributor === contributor) {
+        submissionNeedsReserveRef.current = false;
+        return;
+      }
+      const original = err instanceof Error ? err.message : 'Failed to reserve bounty again.';
+      if (latest && latest.status !== 'open') {
+        throw new Error(
+          `This bounty is no longer open to reserve (status: ${latest.status}). Your entered details are preserved; update them or choose another bounty.`
+        );
+      }
+      throw new Error(original);
+    }
+  }
+
+  async function submitWithRecovery(data: SubmissionFormData, recovering: boolean) {
+    if (!submissionModalBounty || submissionInFlightRef.current) return;
+    const bountyId = submissionModalBounty.id;
+    const idempotencyKey = ensureSubmissionAttemptKey(data);
+    submissionInFlightRef.current = true;
+    if (recovering) {
+      setSubmissionRecovering(true);
+    } else {
+      setSubmissionModalSubmitting(true);
+    }
     setSubmissionModalError(null);
+    setSubmissionRecovery(null);
     setSubmissionModalData(data);
     try {
+      if (submissionNeedsReserveRef.current) {
+        await ensureReservationForRetry(bountyId, data.contributor);
+      }
       await submitBounty(
-        submissionModalBounty.id,
+        bountyId,
         data.contributor,
         data.prLink,
-        data.notes || undefined
+        data.notes || undefined,
+        { idempotencyKey }
       );
+      submissionAttemptRef.current = null;
+      submissionNeedsReserveRef.current = false;
+      setSubmissionRecovery(null);
       closeSubmissionModal();
-      setSubmissionModalData(undefined);
       await refresh();
       toast.success('PR submitted successfully!');
     } catch (err) {
-      setSubmissionModalError(err instanceof Error ? err.message : 'Submission failed.');
+      setSubmissionFailure(err);
     } finally {
-      setSubmissionModalSubmitting(false);
+      submissionInFlightRef.current = false;
+      if (recovering) {
+        setSubmissionRecovering(false);
+      } else {
+        setSubmissionModalSubmitting(false);
+      }
     }
+  }
+
+  async function handleSubmissionConfirm(data: SubmissionFormData) {
+    await submitWithRecovery(data, false);
+  }
+
+  async function handleSubmissionRecover() {
+    if (!submissionModalData) return;
+    await submitWithRecovery(submissionModalData, true);
+  }
+
+  function dismissSubmissionRecovery() {
+    setSubmissionRecovery(null);
+    setSubmissionModalError(null);
   }
 
   async function handleRelease(bounty: Bounty) {
@@ -1343,6 +1472,10 @@ function App() {
           initialData={submissionModalData}
           submitting={submissionModalSubmitting}
           error={submissionModalError}
+          recovery={submissionRecovery}
+          recovering={submissionRecovering}
+          onRecover={() => void handleSubmissionRecover()}
+          onDismissRecovery={dismissSubmissionRecovery}
           onSubmit={(data) => void handleSubmissionConfirm(data)}
           onClose={closeSubmissionModal}
         />
