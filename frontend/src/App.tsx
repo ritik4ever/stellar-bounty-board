@@ -27,8 +27,6 @@ import {
   getBounty,
   listBounties,
   listOpenIssues,
-  releaseBountySigned,
-  refundBountySigned,
   reserveBounty,
   submitBounty,
   bulkBountyAction,
@@ -51,6 +49,8 @@ import MaintainerDashboard from './MaintainerDashboard';
 import NotificationSettingsPage from './NotificationSettingsPage';
 import ErrorBoundary from './ErrorBoundary';
 import SubmissionChecklistModal, { type SubmissionFormData } from './SubmissionChecklistModal';
+import MaintainerReviewRecovery from './components/MaintainerReviewRecovery';
+import { useMaintainerActionRecovery } from './hooks/useMaintainerActionRecovery';
 import { useI18n, LanguageSwitcher } from './i18n/I18nContext';
 
 const DARK_MODE_KEY = 'stellar-bounty-board-theme';
@@ -298,6 +298,12 @@ function App() {
     ]
   );
 
+  const maintainerActions = useMaintainerActionRecovery({
+    freighter,
+    refresh,
+    notify: toast,
+  });
+
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -502,73 +508,11 @@ function App() {
   }
 
   async function handleRelease(bounty: Bounty) {
-    // Require Freighter connection for maintainer actions
-    if (!freighter.isConnected || !freighter.publicKey) {
-      toast.error('Please connect your Freighter wallet first to sign the release action.');
-      return;
-    }
-    if (!freighter.isOnCorrectNetwork) {
-      toast.error('Please switch to the correct Stellar network in Freighter.');
-      return;
-    }
-
-    const transactionHash = window.prompt('Transaction hash (64 hex chars, optional)') ?? undefined;
-    const timestamp = Math.floor(Date.now() / 1000);
-    const payload = {
-      maintainer: freighter.publicKey,
-      ...(transactionHash ? { transactionHash } : {}),
-      action: 'release' as const,
-      bountyId: bounty.id,
-      timestamp,
-    };
-
-    try {
-      // Sign the payload with Freighter
-      const { signature, publicKey } = await freighter.signPayload(payload);
-
-      // Send the signed request
-      await releaseBountySigned(bounty.id, payload, signature, publicKey);
-      await refresh();
-      toast.success('Bounty released — payment sent!');
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to release bounty.';
-      toast.error(message);
-    }
+    await maintainerActions.runAction(bounty, 'release');
   }
 
   async function handleRefund(bounty: Bounty) {
-    // Require Freighter connection for maintainer actions
-    if (!freighter.isConnected || !freighter.publicKey) {
-      toast.error('Please connect your Freighter wallet first to sign the refund action.');
-      return;
-    }
-    if (!freighter.isOnCorrectNetwork) {
-      toast.error('Please switch to the correct Stellar network in Freighter.');
-      return;
-    }
-
-    const transactionHash = window.prompt('Transaction hash (64 hex chars, optional)') ?? undefined;
-    const timestamp = Math.floor(Date.now() / 1000);
-    const payload = {
-      maintainer: freighter.publicKey,
-      ...(transactionHash ? { transactionHash } : {}),
-      action: 'refund' as const,
-      bountyId: bounty.id,
-      timestamp,
-    };
-
-    try {
-      // Sign the payload with Freighter
-      const { signature, publicKey } = await freighter.signPayload(payload);
-
-      // Send the signed request
-      await refundBountySigned(bounty.id, payload, signature, publicKey);
-      await refresh();
-      toast.success('Bounty refunded successfully!');
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to refund bounty.';
-      toast.error(message);
-    }
+    await maintainerActions.runAction(bounty, 'refund');
   }
 
   /**
@@ -768,44 +712,65 @@ function App() {
     };
   }, [debouncedSearchQuery, minReward, maxReward]);
 
+  const reviewRecoveryBanner = maintainerActions.pending ? (
+    <MaintainerReviewRecovery
+      pending={maintainerActions.pending}
+      retrying={maintainerActions.retrying}
+      checking={maintainerActions.checking}
+      error={maintainerActions.pendingError}
+      onRetry={() => void maintainerActions.retryPending()}
+      onCheckStatus={() => void maintainerActions.checkPendingStatus()}
+      onDismiss={maintainerActions.dismissPending}
+    />
+  ) : null;
+
   if (detailId) {
     const owner = detailBounty ? repoOwner(detailBounty.repo) : '';
     return (
-      <ErrorBoundary componentName="BountyDetailPage">
-        <Suspense fallback={<div className="empty-state">Loading bounty...</div>}>
-          <BountyDetailPage
-            bounty={detailBounty}
-            loading={detailLoading}
-            onBack={() => navigate('/')}
-            owner={owner}
-            avatarUrl={detailBounty ? `https://github.com/${owner}.png?size=72` : ''}
-            statusCopy={statusCopy}
-            actionCopy={actionCopy}
-            renderActionButton={renderActionButton}
-            formatTimestamp={formatTimestamp}
-            bounties={bounties}
-            onBountyUpdated={(updated) => {
-              setDetailBounty(updated);
-              void refresh();
-            }}
-          />
-        </Suspense>
-      </ErrorBoundary>
+      <>
+        {reviewRecoveryBanner}
+        <ErrorBoundary componentName="BountyDetailPage">
+          <Suspense fallback={<div className="empty-state">Loading bounty...</div>}>
+            <BountyDetailPage
+              bounty={detailBounty}
+              loading={detailLoading}
+              onBack={() => navigate('/')}
+              owner={owner}
+              avatarUrl={detailBounty ? `https://github.com/${owner}.png?size=72` : ''}
+              statusCopy={statusCopy}
+              actionCopy={actionCopy}
+              renderActionButton={renderActionButton}
+              formatTimestamp={formatTimestamp}
+              bounties={bounties}
+              onBountyUpdated={(updated) => {
+                setDetailBounty(updated);
+                void refresh();
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      </>
     );
   }
 
   if (contributorRoute) {
     return (
-      <ContributorProfilePage address={contributorRoute.address} onBack={() => navigate('/')} />
+      <>
+        {reviewRecoveryBanner}
+        <ContributorProfilePage address={contributorRoute.address} onBack={() => navigate('/')} />
+      </>
     );
   }
 
   if (pathname === '/settings/notifications') {
     return (
-      <NotificationSettingsPage
-        address={freighter.publicKey ?? form.maintainer}
-        onBack={() => navigate('/')}
-      />
+      <>
+        {reviewRecoveryBanner}
+        <NotificationSettingsPage
+          address={freighter.publicKey ?? form.maintainer}
+          onBack={() => navigate('/')}
+        />
+      </>
     );
   }
 
@@ -891,6 +856,7 @@ function App() {
       </header>
 
       <main className="main-content">
+        {reviewRecoveryBanner}
         <section className="dashboard-hero">
           <div className="hero-grid">
             <div className="hero-main">
