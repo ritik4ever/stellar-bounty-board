@@ -34,7 +34,7 @@ import {
   aggregatedMetrics,
 } from './services/bountyStore';
 
-import { listOpenIssues } from './services/openIssues';
+import { listOpenIssues, getOpenIssuesCacheInfo } from './services/openIssues';
 import {
   registerPushSubscription,
   unregisterPushSubscription,
@@ -1461,10 +1461,10 @@ app.post(
   requireJsonContentType,
   validateBody(submitBountySchema),
   async (req: Request, res: Response) => {
+    const rawKey = req.headers['idempotency-key'];
+    const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
     try {
       const id = parseId(req.params.id);
-      const rawKey = req.headers['idempotency-key'];
-      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
       const rawRequestId = req.headers['x-request-id'];
       const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
       const rawDeliveryId = req.headers['x-github-delivery'];
@@ -1507,6 +1507,27 @@ app.post(
         jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
         return;
       }
+
+      // Retry recovery: if the submission was persisted before a response-path
+      // failure, replay the saved record for the same idempotency key and payload
+      // instead of reporting a false failure or applying a second transition.
+      if (key) {
+        try {
+          const persisted = listBounties().find((bounty) => bounty.id === parseId(req.params.id));
+          if (
+            persisted?.status === 'submitted' &&
+            persisted.contributor === req.body.contributor &&
+            persisted.submissionUrl === req.body.submissionUrl
+          ) {
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(200).json({ data: persisted });
+            return;
+          }
+        } catch {
+          // Preserve the original error when outcome recovery cannot read the store.
+        }
+      }
+
       sendError(res, req, error);
     }
   }
@@ -1757,16 +1778,64 @@ app.post(
   enforceBodyLimit(DEFAULT_BODY_LIMIT),
   validateBody(resolveDisputeBountySchema),
   async (req: Request, res: Response) => {
+    const rawKey = req.headers['idempotency-key'];
+    const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
     try {
-      const bounty = await resolveDisputeBounty(
-        parseId(req.params.id),
-        req.body.arbiter,
-        req.body.release,
-        req.body.transactionHash
+      const id = parseId(req.params.id);
+      const execute = async () => ({
+        status: 200,
+        body: {
+          data: await resolveDisputeBounty(
+            id,
+            req.body.arbiter,
+            req.body.release,
+            req.body.transactionHash
+          ),
+        },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      // A retried arbiter resolution with the same key and decision replays the
+      // original outcome. A different decision with the same key is rejected.
+      const { result, replayed } = await runIdempotent(
+        `resolve-dispute:${id}:${key}`,
+        JSON.stringify([
+          req.body.arbiter,
+          req.body.release,
+          req.body.transactionHash ?? null,
+        ]),
+        execute
       );
 
-      res.json({ data: bounty });
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
+
+      if (key) {
+        try {
+          const persisted = listBounties().find((bounty) => bounty.id === parseId(req.params.id));
+          const expectedStatus = req.body.release ? 'released' : 'refunded';
+          if (persisted?.status === expectedStatus) {
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(200).json({ data: persisted });
+            return;
+          }
+        } catch {
+          // Preserve the original error when outcome recovery cannot read the store.
+        }
+      }
+
       sendError(res, req, error);
     }
   }
@@ -1926,14 +1995,25 @@ app.get(
     }
 
     try {
-      const data = await listOpenIssues();
+      const data = await listOpenIssues({ requestId: req.requestId });
+      const cacheInfo = getOpenIssuesCacheInfo();
       res.set('Cache-Control', `max-age=${appConfig.openIssuesCacheSeconds}`);
+      res.set('X-Open-Issues-Cache', cacheInfo.cacheStatus);
       res.json({ data });
     } catch (error) {
       sendError(res, req, error, 502);
     }
   }
 );
+
+// The open issues endpoint is a read-only proxy to GitHub. Reject mutating
+// methods explicitly so no caller can mistake it for a state-changing route.
+for (const method of ['post', 'put', 'patch', 'delete'] as const) {
+  app[method]('/api/open-issues', (req: Request, res: Response) => {
+    res.set('Allow', 'GET');
+    jsonError(res, req, 405, 'METHOD_NOT_ALLOWED: GET /api/open-issues is read-only.');
+  });
+}
 
 app.get('/api/bounties/:id/events', (req: Request, res: Response) => {
   try {

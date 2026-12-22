@@ -35,11 +35,32 @@ type SignedMaintainerActionPayload<Action extends 'release' | 'refund'> = {
   timestamp: number;
 };
 
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly currentVersion?: number;
+  readonly currentStatus?: string;
+  readonly requestId?: string;
+
+  constructor(message: string, status: number, body: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = typeof body.code === 'string' ? body.code : undefined;
+    this.currentVersion =
+      typeof body.currentVersion === 'number' ? body.currentVersion : undefined;
+    this.currentStatus = typeof body.currentStatus === 'string' ? body.currentStatus : undefined;
+    this.requestId = typeof body.requestId === 'string' ? body.requestId : undefined;
+  }
+}
+
 async function parseResponse<T>(response: Response): Promise<T> {
-  const body = (await response.json().catch(() => ({}))) as ApiBody<T>;
+  const body = (await response.json().catch(() => ({}))) as ApiBody<T> & Record<string, unknown>;
 
   if (!response.ok) {
-    throw new Error(body.error ?? 'Unexpected API error');
+    const message =
+      typeof body.error === 'string' && body.error ? body.error : 'Unexpected API error';
+    throw new ApiError(message, response.status, body as Record<string, unknown>);
   }
 
   return body;
@@ -313,14 +334,21 @@ export async function createBounty(payload: CreateBountyPayload): Promise<Bounty
   return body.data;
 }
 
+export type IdempotentRequestOptions = {
+  idempotencyKey?: string;
+};
+
 export async function reserveBounty(
   id: string,
   contributor: string,
-  expectedVersion?: number
+  expectedVersion?: number,
+  options?: IdempotentRequestOptions
 ): Promise<Bounty> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options?.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/reserve`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ contributor, expectedVersion }),
   });
 
@@ -331,11 +359,14 @@ export async function submitBounty(
   id: string,
   contributor: string,
   submissionUrl: string,
-  notes?: string
+  notes?: string,
+  options?: IdempotentRequestOptions
 ): Promise<Bounty> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options?.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/submit`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ contributor, submissionUrl, notes }),
   });
 
@@ -428,11 +459,14 @@ export async function resolveDisputeBounty(
   id: string,
   arbiter: string,
   release: boolean,
-  transactionHash?: string
+  transactionHash?: string,
+  options?: IdempotentRequestOptions
 ): Promise<Bounty> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options?.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/resolve-dispute`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ arbiter, release, transactionHash }),
   });
 

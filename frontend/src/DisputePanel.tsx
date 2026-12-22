@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Scale, ShieldAlert, ArrowRight } from 'lucide-react';
 import { Bounty } from './types';
 import { disputeBounty, resolveDisputeBounty } from './api';
+
+function createDisputeKey(): string {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `dispute-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 
 export interface DisputePanelProps {
   bounty: Bounty;
@@ -28,8 +34,11 @@ export default function DisputePanel({
   );
   const [txHash, setTxHash] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [needsRetry, setNeedsRetry] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const resolveAttemptRef = useRef<{ key: string; fingerprint: string } | null>(null);
+  const resolveInFlightRef = useRef(false);
 
   const nowSeconds = Math.floor(Date.now() / 1000);
   const isWithinWindow = bounty.deadlineAt ? nowSeconds <= bounty.deadlineAt : true;
@@ -86,12 +95,20 @@ export default function DisputePanel({
 
   // Handle dispute resolution by arbiter
   const handleResolveDispute = async (release: boolean) => {
+    if (resolveInFlightRef.current) return;
     setError(null);
     setSuccessMessage(null);
+    setNeedsRetry(false);
 
     const activeArbiter = arbiterAddress.trim() || currentUserAddress.trim();
     if (!activeArbiter) {
       setError('Arbiter Stellar address is required to resolve this dispute.');
+      return;
+    }
+
+    const configuredArbiter = configuredArbiterAddress.trim();
+    if (configuredArbiter && activeArbiter !== configuredArbiter) {
+      setError('Only the configured arbiter can resolve this dispute.');
       return;
     }
 
@@ -101,9 +118,24 @@ export default function DisputePanel({
       return;
     }
 
+    const fingerprint = JSON.stringify([bounty.id, activeArbiter, release, cleanTxHash ?? null]);
+    if (!resolveAttemptRef.current || resolveAttemptRef.current.fingerprint !== fingerprint) {
+      resolveAttemptRef.current = { key: createDisputeKey(), fingerprint };
+    }
+    const idempotencyKey = resolveAttemptRef.current.key;
+
+    resolveInFlightRef.current = true;
     setIsSubmitting(true);
     try {
-      const updated = await resolveDisputeBounty(bounty.id, activeArbiter, release, cleanTxHash);
+      const updated = await resolveDisputeBounty(
+        bounty.id,
+        activeArbiter,
+        release,
+        cleanTxHash,
+        { idempotencyKey }
+      );
+      resolveAttemptRef.current = null;
+      setNeedsRetry(false);
       setSuccessMessage(
         release
           ? 'Dispute resolved: Escrow funds released to contributor.'
@@ -114,8 +146,25 @@ export default function DisputePanel({
         onBountyUpdated(updated);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to resolve dispute.');
+      const message = err instanceof Error ? err.message : 'Failed to resolve dispute.';
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : undefined;
+      const ambiguousOutcome =
+        code === 'OUTCOME_UNKNOWN' ||
+        /timeout|timed out|confirmation|unknown|network|failed to fetch/i.test(message);
+
+      if (ambiguousOutcome) {
+        setNeedsRetry(true);
+        setError(
+          'Resolution was submitted, but confirmation timed out. Check the transaction before retrying. Retry the same decision to confirm the outcome without submitting twice.'
+        );
+      } else {
+        setError(message);
+      }
     } finally {
+      resolveInFlightRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -347,6 +396,13 @@ export default function DisputePanel({
                 Refund to Maintainer
               </button>
             </div>
+
+            {needsRetry && (
+              <p className="dispute-panel__recovery" data-testid="dispute-recovery-hint">
+                Your decision and transaction hash are preserved. Retry the same action to confirm the
+                outcome. The idempotency key prevents a duplicate settlement.
+              </p>
+            )}
           </div>
         </div>
       )}
