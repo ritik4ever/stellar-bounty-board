@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { CheckSquare, Square, X } from "lucide-react";
 import type { Bounty } from "./types";
+import { validateSubmissionPrUrl } from "./prUrlValidation";
 
 export interface SubmissionFormData {
   contributor: string;
@@ -43,18 +44,6 @@ interface Props {
 }
 
 const STELLAR_PUBLIC_KEY_REGEX = /^G[A-Z0-9]{55}$/;
-
-function validateUrl(value: string): string | null {
-  try {
-    const url = new URL(value.trim());
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
-      return "URL must start with http:// or https://";
-    }
-    return null;
-  } catch {
-    return "Enter a valid URL (e.g. https://github.com/owner/repo/pull/1)";
-  }
-}
 
 export default function SubmissionChecklistModal({
   bounty,
@@ -140,17 +129,12 @@ export default function SubmissionChecklistModal({
         ? "Contributor address is required"
         : null;
 
-  const prLinkError =
-    touched.prLink && !prLink.trim()
-      ? "PR or demo link is required"
-      : touched.prLink && prLink.trim()
-        ? validateUrl(prLink)
-        : null;
+  const prLinkValidationError = validateSubmissionPrUrl(prLink, bounty.repo);
+  const prLinkError = touched.prLink ? prLinkValidationError : null;
 
   const isValid =
     STELLAR_PUBLIC_KEY_REGEX.test(contributor.trim()) &&
-    prLink.trim() !== "" &&
-    validateUrl(prLink) === null &&
+    prLinkValidationError === null &&
     allChecked;
 
   function handleSubmit(e: FormEvent) {
@@ -181,6 +165,15 @@ export default function SubmissionChecklistModal({
             <span className="panel-kicker">Submission checklist</span>
             <h2 id="modal-title">Submit your work</h2>
           </div>
+          <button
+            type="button"
+            className="modal-close-btn"
+            aria-label="Close"
+            onClick={onClose}
+            disabled={submitting}
+          >
+            <X size={18} />
+          </button>
         </div>
 
         <p className="submission-modal__intro">
@@ -188,7 +181,36 @@ export default function SubmissionChecklistModal({
           <strong>{bounty.title}</strong>. Required fields are marked with *.
         </p>
 
-        {error && <div className="error-banner" role="alert">{error}</div>}
+        {error && (
+          <div className="error-banner" role="alert" data-testid="submission-error">
+            {error}
+          </div>
+        )}
+
+        <dl className="submission-modal__summary">
+          <div className="submission-modal__summary-row">
+            <dt>Linked bounty</dt>
+            <dd>
+              <a
+                className="inline-link"
+                href={`https://github.com/${bounty.repo}/issues/${bounty.issueNumber}`}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open linked issue #${bounty.issueNumber} in ${bounty.repo}`}
+              >
+                {bounty.repo} #{bounty.issueNumber}
+              </a>
+            </dd>
+          </div>
+          <div className="submission-modal__summary-row">
+            <dt>Contributor</dt>
+            <dd>{contributor.trim() || "Not entered yet"}</dd>
+          </div>
+          <div className="submission-modal__summary-row">
+            <dt>Submitted PR</dt>
+            <dd>{prLink.trim() || "Not entered yet"}</dd>
+          </div>
+        </dl>
 
         <form className="submission-modal__form" onSubmit={handleSubmit} noValidate>
           {/* Contributor address */}
@@ -212,20 +234,23 @@ export default function SubmissionChecklistModal({
             )}
           </label>
 
-          {/* PR / demo link */}
+          {/* Pull request URL */}
           <label>
-            Pull request or demo URL *
+            Pull request URL *
             <input
               type="url"
               value={prLink}
               onChange={(e) => setPrLink(e.target.value)}
               onBlur={() => setTouched((t) => ({ ...t, prLink: true }))}
-              placeholder="https://github.com/owner/repo/pull/123"
+              placeholder={`https://github.com/${bounty.repo}/pull/123`}
               aria-invalid={Boolean(prLinkError)}
-              aria-describedby={prLinkError ? "prlink-error" : undefined}
+              aria-describedby={prLinkError ? "prlink-error" : "prlink-hint"}
+              aria-errormessage={prLinkError ? "prlink-error" : undefined}
               disabled={submitting}
             />
-            <small className="field-hint">Link to your PR, branch, or live demo</small>
+            <small className="field-hint" id="prlink-hint">
+              GitHub pull request URL in {bounty.repo}
+            </small>
             {prLinkError && (
               <small className="field-error" id="prlink-error">{prLinkError}</small>
             )}
@@ -287,16 +312,6 @@ export default function SubmissionChecklistModal({
             </button>
           </div>
         </form>
-
-        <button
-          type="button"
-          className="modal-close-btn"
-          aria-label="Close"
-          onClick={onClose}
-          disabled={submitting}
-        >
-          <X size={18} />
-        </button>
       </div>
     </dialog>
   );

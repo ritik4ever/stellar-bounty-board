@@ -40,6 +40,7 @@ const defaultStatusCopy: Record<BountyStatus, { label: string; description: stri
   released: { label: 'Released', description: 'Payment disbursed' },
   refunded: { label: 'Refunded', description: 'Funds returned to creator' },
   disputed: { label: 'Disputed', description: 'Under arbitration' },
+  expired: { label: 'Expired', description: 'Deadline passed without reservation' },
 };
 
 const defaultActionCopy = {
@@ -51,6 +52,7 @@ const defaultActionCopy = {
   released: [],
   refunded: [],
   disputed: [],
+  expired: [],
 };
 
 describe('BountyDetailPage small-viewport layout (#1279)', () => {
@@ -100,7 +102,7 @@ describe('BountyDetailPage small-viewport layout (#1279)', () => {
     const shareBtn = screen.getByRole('button', { name: /share bounty/i });
     expect(shareBtn).toHaveClass('secondary-button');
 
-    const printBtn = screen.getByRole('button', { name: /print \/ export pdf/i });
+    const printBtn = screen.getByRole('button', { name: /print or export pdf/i });
     expect(printBtn).toHaveClass('secondary-button');
 
     const backBtn = screen.getByRole('button', { name: /back/i });
@@ -130,5 +132,74 @@ describe('BountyDetailPage small-viewport layout (#1279)', () => {
 
     const issueLink = screen.getByRole('link', { name: /#1279/i });
     expect(issueLink).toHaveAttribute('href', expect.stringContaining('1279'));
+  });
+
+  it('keeps linked bounty, contributor, and submitted PR readable at 320px and 200% text zoom (#1803)', () => {
+    const submittedBounty: Bounty = {
+      ...longTitleBounty,
+      id: 'BNTY-SUBMITTED-1803',
+      issueNumber: 1803,
+      status: 'submitted' as BountyStatus,
+      contributor: 'GCZ4AHR7A74N2O72R26L64H3B5TESTCONTRIBUTOR44PXTAPTARGET001',
+      submissionUrl:
+        'https://github.com/stellar/stellar-bounty-board/pull/1803?utm_source=contributor-dashboard&ref=bounty-detail',
+      submittedAt: 1700040000,
+    };
+
+    const { container } = render(
+      <div
+        data-testid="detail-narrow-zoom"
+        style={{ width: '320px', maxWidth: '320px', fontSize: '200%' }}
+      >
+        <BountyDetailPage
+          bounty={submittedBounty}
+          loading={false}
+          onBack={() => {}}
+          owner="stellar"
+          avatarUrl=""
+          statusCopy={defaultStatusCopy}
+          actionCopy={defaultActionCopy}
+          renderActionButton={() => <button type="button">Release Payment</button>}
+          formatTimestamp={(t) => (t ? new Date(t * 1000).toLocaleDateString() : '')}
+        />
+      </div>
+    );
+
+    expect(screen.getByTestId('detail-narrow-zoom')).toHaveStyle({
+      width: '320px',
+      maxWidth: '320px',
+      fontSize: '200%',
+    });
+
+    const linkedIssue = container.querySelector(
+      'a[href="https://github.com/stellar/stellar-bounty-board/issues/1803"]',
+    );
+    expect(linkedIssue).toBeInTheDocument();
+    expect(linkedIssue).toHaveTextContent('#1803');
+
+    const contributorRow = container.querySelector('.meta-grid--detail .copy-row--wrap');
+    expect(contributorRow).toBeInTheDocument();
+    expect(contributorRow).toHaveTextContent(submittedBounty.contributor!);
+    expect(contributorRow).toHaveAttribute('title', submittedBounty.contributor);
+    expect(
+      screen.getByRole('button', { name: 'Copy contributor address' }),
+    ).toBeInTheDocument();
+
+    const callout = container.querySelector('.submission-callout');
+    expect(callout).toBeInTheDocument();
+    const submissionLink = screen.getByRole('link', {
+      name: 'Review submission work on GitHub',
+    });
+    expect(submissionLink).toHaveAttribute('href', submittedBounty.submissionUrl);
+    expect(submissionLink).toHaveAttribute('title', submittedBounty.submissionUrl);
+    expect(
+      callout?.querySelector('.submission-link__url'),
+    ).toHaveTextContent(submittedBounty.submissionUrl!);
+    expect(callout?.querySelector('.submission-link__label')).toHaveTextContent(
+      'Review submission',
+    );
+
+    expect(container.querySelector('.action-row--detail')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Release Payment' })).toBeEnabled();
   });
 });

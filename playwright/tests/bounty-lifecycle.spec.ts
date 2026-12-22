@@ -54,7 +54,7 @@ test('full bounty lifecycle through the UI on testnet doubles', async ({ page })
   await page.getByTestId('action-button-submit').first().click();
   await page.getByPlaceholder('G... (56 chars)').fill(fixtures.contributor);
   await page
-    .getByPlaceholder('https://github.com/owner/repo/pull/123')
+    .getByLabel(/pull request url/i)
     .fill('https://github.com/ritik4ever/stellar-bounty-board/pull/1');
   for (const label of [
     'PR is linked to the correct issue',
@@ -148,7 +148,7 @@ async function createReserveSubmit(
   await page.getByTestId('action-button-submit').first().click();
   await page.getByPlaceholder('G... (56 chars)').fill(fixtures.contributor);
   await page
-    .getByPlaceholder('https://github.com/owner/repo/pull/123')
+    .getByLabel(/pull request url/i)
     .fill('https://github.com/ritik4ever/stellar-bounty-board/pull/1');
   for (const label of [
     'PR is linked to the correct issue',

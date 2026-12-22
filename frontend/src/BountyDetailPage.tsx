@@ -444,7 +444,10 @@ export default function BountyDetailPage({
               </div>
               <div>
                 <span className="meta-label">Contributor</span>
-                <strong className="copy-row">
+                <strong
+                  className="copy-row copy-row--wrap"
+                  title={bounty.contributor ?? undefined}
+                >
                   {bounty.contributor ?? 'Open'}
                   {bounty.contributor && (
                     <CopyIcon text={bounty.contributor} label="contributor address" />
@@ -520,15 +523,22 @@ export default function BountyDetailPage({
             )}
 
             {bounty.submissionUrl && (
-              <a
-                className="submission-link"
-                href={bounty.submissionUrl}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Review submission work on GitHub"
-              >
-                Review submission <ArrowUpRight size={16} aria-hidden="true" />
-              </a>
+              <div className="submission-callout">
+                <span className="meta-label">Submitted PR</span>
+                <a
+                  className="submission-link"
+                  href={bounty.submissionUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Review submission work on GitHub"
+                  title={bounty.submissionUrl}
+                >
+                  <span className="submission-link__label">
+                    Review submission <ArrowUpRight size={16} aria-hidden="true" />
+                  </span>
+                  <span className="submission-link__url">{bounty.submissionUrl}</span>
+                </a>
+              </div>
             )}
 
             {bounty.notes && (
