@@ -75,3 +75,14 @@ function MyComponent() {
   return <p>{t('common.share', 'Share')}</p>;
 }
 ```
+
+## Bounty Board Filters & Reliability
+
+The main bounty board (`src/App.tsx`) synchronizes search queries, status chips, reward bounds, sort options, and pagination with URL query parameters and guards against stale or duplicate operations:
+
+- **Empty search & filter recovery**: Renders a contextual empty state with a `Clear filters` action that resets active search, status, and reward filters and reloads the board.
+- **Pagination**: Tracks `totalBounties` and `hasMoreBounties` per filtered query, disabling `Next page` on the final page.
+- **Stale response protection**: Cancels in-flight `listBounties` requests via `AbortController` when filters change and ignores late-resolving aborted responses in `refresh`.
+- **Duplicate submission prevention**: Guards `handleSubmissionConfirm` with an in-flight ref alongside the modal's disabled submitting state so repeated clicks do not issue duplicate `submitBounty` requests.
+
+Focused UI tests for these behaviors live in `src/App.filters.test.tsx` using wallet (`useFreighter`) and API (`src/api.ts`) test doubles.
