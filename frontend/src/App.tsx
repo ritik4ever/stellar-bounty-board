@@ -164,6 +164,8 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingActionBountyIds, setPendingActionBountyIds] = useState<Record<string, boolean>>({});
+  const pendingActionRef = useRef<Set<string>>(new Set());
   const [showShortcutsOverlay, setShowShortcutsOverlay] = useState(false);
   const [isFormDirty, setIsFormDirty] = useState(false);
   const [viewMode, setViewMode] = useState<'browse' | 'maintainer'>('browse');
@@ -501,14 +503,17 @@ function App() {
     }
   }
 
-  async function handleRelease(bounty: Bounty) {
+  async function handleSignedMaintainerAction(bounty: Bounty, action: 'release' | 'refund') {
     // Require Freighter connection for maintainer actions
     if (!freighter.isConnected || !freighter.publicKey) {
-      toast.error('Please connect your Freighter wallet first to sign the release action.');
+      toast.error(`Please connect your Freighter wallet first to sign the ${action} action.`);
       return;
     }
     if (!freighter.isOnCorrectNetwork) {
       toast.error('Please switch to the correct Stellar network in Freighter.');
+      return;
+    }
+    if (pendingActionRef.current.has(bounty.id)) {
       return;
     }
 
@@ -517,58 +522,49 @@ function App() {
     const payload = {
       maintainer: freighter.publicKey,
       ...(transactionHash ? { transactionHash } : {}),
-      action: 'release' as const,
+      action,
       bountyId: bounty.id,
       timestamp,
     };
+
+    pendingActionRef.current.add(bounty.id);
+    setPendingActionBountyIds((prev) => ({ ...prev, [bounty.id]: true }));
 
     try {
       // Sign the payload with Freighter
       const { signature, publicKey } = await freighter.signPayload(payload);
 
       // Send the signed request
-      await releaseBountySigned(bounty.id, payload, signature, publicKey);
-      await refresh();
-      toast.success('Bounty released — payment sent!');
+      if (action === 'release') {
+        await releaseBountySigned(bounty.id, payload, signature, publicKey);
+        await refresh();
+        toast.success('Bounty released — payment sent!');
+      } else {
+        await refundBountySigned(bounty.id, payload, signature, publicKey);
+        await refresh();
+        toast.success('Bounty refunded successfully!');
+      }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to release bounty.';
+      const fallback =
+        action === 'release' ? 'Failed to release bounty.' : 'Failed to refund bounty.';
+      const message = err instanceof Error ? err.message : fallback;
       toast.error(message);
+    } finally {
+      pendingActionRef.current.delete(bounty.id);
+      setPendingActionBountyIds((prev) => {
+        const next = { ...prev };
+        delete next[bounty.id];
+        return next;
+      });
     }
   }
 
+  async function handleRelease(bounty: Bounty) {
+    return handleSignedMaintainerAction(bounty, 'release');
+  }
+
   async function handleRefund(bounty: Bounty) {
-    // Require Freighter connection for maintainer actions
-    if (!freighter.isConnected || !freighter.publicKey) {
-      toast.error('Please connect your Freighter wallet first to sign the refund action.');
-      return;
-    }
-    if (!freighter.isOnCorrectNetwork) {
-      toast.error('Please switch to the correct Stellar network in Freighter.');
-      return;
-    }
-
-    const transactionHash = window.prompt('Transaction hash (64 hex chars, optional)') ?? undefined;
-    const timestamp = Math.floor(Date.now() / 1000);
-    const payload = {
-      maintainer: freighter.publicKey,
-      ...(transactionHash ? { transactionHash } : {}),
-      action: 'refund' as const,
-      bountyId: bounty.id,
-      timestamp,
-    };
-
-    try {
-      // Sign the payload with Freighter
-      const { signature, publicKey } = await freighter.signPayload(payload);
-
-      // Send the signed request
-      await refundBountySigned(bounty.id, payload, signature, publicKey);
-      await refresh();
-      toast.success('Bounty refunded successfully!');
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to refund bounty.';
-      toast.error(message);
-    }
+    return handleSignedMaintainerAction(bounty, 'refund');
   }
 
   /**
@@ -669,6 +665,7 @@ function App() {
         title={action.title}
         aria-label={`${action.label}: ${action.title}`}
         data-testid={`action-button-${action.action}`}
+        disabled={Boolean(pendingActionBountyIds[bounty.id])}
         onClick={onClick}
       >
         {action.label}

@@ -19,3 +19,9 @@ Replace prompt-based maintainer confirmation in the frontend with Freighter wall
 - Backend verifies the signed payload before changing bounty state
 - Error states are shown clearly in the UI
 
+## Edge & Failure-State Safeguards
+
+- `useFreighter().signPayload()` re-verifies live Freighter connection, network passphrase, and active signer immediately before calling `signMessage`, rejecting stale state if the account or network changed prior to signature.
+- User rejections (`USER_REJECTED`) and pre-sign validation errors (`WRONG_NETWORK`, `ACCOUNT_CHANGED`) surface clear error messages in UI toasts without invoking the signed release/refund API.
+- `App.tsx` tracks in-flight signed maintainer actions per bounty ID and disables the action buttons until the attempt settles, preventing duplicate submissions while preserving retry recovery after failures.
+

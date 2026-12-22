@@ -25,6 +25,7 @@ function FreighterErrorBanner({ error }: { error: FreighterError | null }) {
     NO_FREIGHTER: "#e74c3c",
     NOT_CONNECTED: "#f39c12",
     WRONG_NETWORK: "#e67e22",
+    ACCOUNT_CHANGED: "#e67e22",
     USER_REJECTED: "#95a5a6",
     SIGNING_FAILED: "#e74c3c",
   };
@@ -49,6 +50,7 @@ function FreighterErrorBanner({ error }: { error: FreighterError | null }) {
         {error.code === "NO_FREIGHTER" && "⚠️"}
         {error.code === "NOT_CONNECTED" && "🔒"}
         {error.code === "WRONG_NETWORK" && "🌐"}
+        {error.code === "ACCOUNT_CHANGED" && "🔄"}
         {error.code === "USER_REJECTED" && "✋"}
         {error.code === "SIGNING_FAILED" && "❌"}
       </span>
