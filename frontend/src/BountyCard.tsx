@@ -3,6 +3,7 @@ import { statusCopy, actionCopy } from './constants';
 import { type Bounty } from './types';
 import BountyCountdown from './BountyCountdown';
 import { xlmToUsd } from './utils';
+import ReservationStateInfo from './components/ReservationStateInfo';
 
 /** Props for the BountyAmount sub-component. */
 interface BountyAmountProps {
@@ -254,6 +255,7 @@ const BountyCard = memo(function BountyCard({
 
       <div className="action-row">
         {(actionCopy[bounty.status] ?? []).map((action) => renderActionButton(bounty, action))}
+        <ReservationStateInfo bounty={bounty} compact />
       </div>
 
       {isLast && isLoadingMore && (

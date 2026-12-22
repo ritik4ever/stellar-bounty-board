@@ -1052,6 +1052,38 @@ select {
   flex: 0 1 auto;
 }
 
+.reservation-state-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-2, rgba(148, 163, 184, 0.08));
+  font-size: 0.85rem;
+  line-height: 1.4;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.reservation-state-info--compact {
+  flex: 1 1 220px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+}
+
+.reservation-state-info__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+.reservation-state-info__hint {
+  margin: 0;
+  color: var(--muted);
+}
+
 /* ---- Bounty activity timeline ---- */
 
 .timeline-section {
