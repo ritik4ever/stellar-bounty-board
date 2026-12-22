@@ -75,3 +75,15 @@ function MyComponent() {
   return <p>{t('common.share', 'Share')}</p>;
 }
 ```
+
+## Notification Opt-In Accessibility
+
+`src/NotificationSettingsPage.tsx` provides keyboard and screen-reader accessible notification preference controls:
+
+- **Summary region**: Displays the full current account address, active chosen channels, and saved preference state (including unsaved changes) in a semantic description list (`<dl>`).
+- **Keyboard navigation & focus**: All switches (`role="switch"`) expose accessible names (`aria-label`), descriptions (`aria-describedby`), and visible `:focus-visible` outlines. Validation errors set `aria-invalid="true"`, render with `role="alert"`, and move focus to the invalid field. Users can complete the flow via **Save Preferences** or abandon it via **Back to Bounties** or **Cancel**.
+- **Live announcements**:
+  - Opting out while a delivery or save is pending is announced via an assertive `role="alert"` live region.
+  - Switching accounts resets stale form values and announces preference retrieval failures via `role="alert"`.
+  - Loading and successful save states are announced via a polite `role="status"` live region.
+
