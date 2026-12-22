@@ -1528,7 +1528,16 @@ const releaseBountyRequestSchema = z
     query: releaseBountyQuerySchema,
     body: releaseBountyBodySchema,
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.body.bountyId !== undefined && value.body.bountyId !== value.params.id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['body', 'bountyId'],
+        message: 'bountyId must match the bounty id in the request path.',
+      });
+    }
+  });
 
 /**
  * Request for `POST /api/bounties/:id/refund`.
@@ -1542,7 +1551,16 @@ const refundBountyRequestSchema = z
     query: z.object({}).strict(),
     body: refundBountyBodySchema,
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.body.bountyId !== undefined && value.body.bountyId !== value.params.id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['body', 'bountyId'],
+        message: 'bountyId must match the bounty id in the request path.',
+      });
+    }
+  });
 
 app.post(
   '/api/bounties/:id/release',
@@ -1713,6 +1731,14 @@ app.post(
 
     if (!parsedBody.success) {
       jsonError(res, req, 400, zodErrorMessage(parsedBody.error));
+      return;
+    }
+
+    if (
+      (parsedBody.data.action !== undefined && parsedBody.data.action !== 'cancel') ||
+      (parsedBody.data.bountyId !== undefined && parsedBody.data.bountyId !== req.params.id)
+    ) {
+      jsonError(res, req, 400, 'INVALID_INPUT: signed envelope does not match this route.');
       return;
     }
 

@@ -639,10 +639,24 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
       },
       "MaintainerActionRequest": {
         "properties": {
+          "action": {
+            "description": "Action the signature authorizes (release, refund, cancel).",
+            "type": "string",
+          },
+          "bountyId": {
+            "description": "Bounty ID covered by the signature; must match the route id.",
+            "minLength": 1,
+            "type": "string",
+          },
           "maintainer": {
             "description": "Must match the maintainer address on the bounty.",
             "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
             "type": "string",
+          },
+          "timestamp": {
+            "description": "Unix-seconds timestamp covered by the signature (±60s window).",
+            "exclusiveMinimum": 0,
+            "type": "integer",
           },
           "transactionHash": {
             "description": "Optional transaction hash for the release/refund action (64-char hex).",
@@ -768,6 +782,13 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
             "additionalProperties": false,
             "default": undefined,
             "properties": {
+              "action": {
+                "description": "Must be "refund" when the request carries a Stellar signature.",
+                "enum": [
+                  "refund",
+                ],
+                "type": "string",
+              },
               "expectedVersion": {
                 "description": "Optional version read by the client. A mismatch is rejected with 409 and the current version.",
                 "example": 2,
@@ -780,24 +801,25 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
         ],
       },
       "ReleaseBountyRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "maintainer": {
-            "description": "Must match the maintainer address on the bounty.",
-            "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-            "type": "string",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MaintainerActionRequest",
           },
-          "transactionHash": {
-            "description": "Optional transaction hash for the release/refund action (64-char hex).",
-            "example": "0000000000000000000000000000000000000000000000000000000000000000",
-            "pattern": "^[0-9a-fA-F]{64}$",
-            "type": "string",
+          {
+            "additionalProperties": false,
+            "default": undefined,
+            "properties": {
+              "action": {
+                "description": "Must be "release" when the request carries a Stellar signature.",
+                "enum": [
+                  "release",
+                ],
+                "type": "string",
+              },
+            },
+            "type": "object",
           },
-        },
-        "required": [
-          "maintainer",
         ],
-        "type": "object",
       },
       "ReserveBountyRequest": {
         "additionalProperties": false,
@@ -1861,7 +1883,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/reserve": {
       "post": {
-        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Rate-limited to **10 requests per IP per minute**.",
+        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Reuse the same \`Idempotency-Key\` for retries; successful reservations and unknown outcomes are replayed instead of re-executing the transition. Retries are bounded at three execution attempts. Rate-limited to **10 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",
@@ -1870,6 +1892,15 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             "schema": {
               "example": "BNT-0001",
               "minLength": 1,
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "description": "Optional key used to replay the reservation outcome for retries.",
               "type": "string",
             },
           },
@@ -1912,6 +1943,16 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
               },
             },
             "description": "Bounty not found, not open, or request input is invalid (\`BOUNTY_RESERVE_INVALID_INPUT\`).",
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "The reserve outcome remains unknown after the bounded retry attempts.",
           },
         },
         "summary": "Reserve a bounty",
@@ -1981,7 +2022,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/submit": {
       "post": {
-        "description": "Transitions a \`reserved\` bounty to \`submitted\` by attaching a submission URL. The \`contributor\` field must exactly match the address that reserved the bounty. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions a \`reserved\` bounty to \`submitted\` by attaching a submission URL. The \`contributor\` field must exactly match the address that reserved the bounty. The submission URL must be an exact GitHub PR URL and belong to the bounty repository; malformed or mismatched URLs do not change bounty state. Reusing an \`Idempotency-Key\` replays the original successful submit response, while reusing it with a different body returns 422. Rate-limited to **5 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",

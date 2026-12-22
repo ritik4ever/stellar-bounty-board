@@ -252,6 +252,18 @@ export const maintainerActionSchema = z
     maintainer: stellarAccountSchema.openapi({
       description: 'Must match the maintainer address on the bounty.',
     }),
+    // Envelope fields required by the Stellar signature middleware on signed
+    // requests. Kept generic here; release/refund body schemas narrow `action`
+    // to their own literal so a signature cannot be replayed across routes.
+    action: z.string().optional().openapi({
+      description: 'Action the signature authorizes (release, refund, cancel).',
+    }),
+    bountyId: z.string().trim().min(1).optional().openapi({
+      description: 'Bounty ID covered by the signature; must match the route id.',
+    }),
+    timestamp: z.number().int().positive().optional().openapi({
+      description: 'Unix-seconds timestamp covered by the signature (±60s window).',
+    }),
     transactionHash: z
       .string()
       .trim()
@@ -264,7 +276,31 @@ export const maintainerActionSchema = z
   })
   .openapi('MaintainerActionRequest');
 
+/**
+ * Envelope fields that `createStellarSignatureAuthMiddleware` requires in the
+ * body of signed maintainer actions (`action`, `bountyId`, `timestamp`). They
+ * stay optional so legacy unsigned callers keep working, but when present
+ * `action` must name the route's action: the middleware verifies the signature
+ * over the raw body without checking which transition it authorizes, so
+ * pinning the literal here stops a signature minted for one action from being
+ * replayed against another route.
+ */
+function signedActionEnvelope(action: 'release' | 'refund') {
+  return {
+    action: z.literal(action).optional().openapi({
+      description: `Must be "${action}" when the request carries a Stellar signature.`,
+    }),
+    bountyId: z.string().trim().min(1).optional().openapi({
+      description: 'Bounty ID covered by the signature; must match the route id.',
+    }),
+    timestamp: z.number().int().positive().optional().openapi({
+      description: 'Unix-seconds timestamp covered by the signature (±60s window).',
+    }),
+  };
+}
+
 export const releaseBountyBodySchema = maintainerActionSchema
+  .extend(signedActionEnvelope('release'))
   .strict()
   .openapi('ReleaseBountyRequest');
 
@@ -283,6 +319,7 @@ export const refundBountyBodySchema = maintainerActionSchema
       description:
         'Optional version read by the client. A mismatch is rejected with 409 and the current version.',
     }),
+    ...signedActionEnvelope('refund'),
   })
   .strict()
   .openapi('RefundBountyRequest');
