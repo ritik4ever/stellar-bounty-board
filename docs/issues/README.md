@@ -36,6 +36,7 @@ cross-referencing wave docs and individual drafts stays consistent.
 |------------|-------|--------|
 | [contributor-profile-dashboard.md](contributor-profile-dashboard.md) | Add Contributor Profile Dashboard | `frontend`, `good first issue` |
 | [wallet-auth-release-flow.md](wallet-auth-release-flow.md) | Add Freighter Wallet Signing For Maintainer Actions | `enhancement`, `wallet`, `help wanted` |
+| [contributor-reservation-ux.md](contributor-reservation-ux.md) | Contributor reservation recovery, accessibility, and narrow-width layout (#1796–#1799) | `enhancement`, `frontend` |
 
 ### Integrations
 

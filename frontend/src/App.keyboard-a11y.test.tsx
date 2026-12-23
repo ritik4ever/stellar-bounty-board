@@ -82,6 +82,12 @@ beforeEach(() => {
   window.history.pushState(null, "", "/");
   window.prompt = vi.fn();
   window.alert = vi.fn();
+  HTMLDialogElement.prototype.showModal = vi.fn(function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  });
+  HTMLDialogElement.prototype.close = vi.fn(function close(this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  });
 });
 
 describe("bounty card keyboard navigation", () => {
@@ -98,7 +104,7 @@ describe("bounty card keyboard navigation", () => {
     expect(screen.getByRole("link", { name: /stellar-bounty-board #300/i })).toHaveFocus();
 
     await user.tab();
-    expect(screen.getByRole("button", { name: "Reserve" })).toHaveFocus();
+    expect(screen.getByTestId("action-button-reserve")).toHaveFocus();
   });
 
   it("opens the detail view with Enter on a focused bounty card", async () => {
@@ -123,14 +129,32 @@ describe("bounty card keyboard navigation", () => {
 
   it("activates action buttons without opening the card detail view", async () => {
     const user = userEvent.setup();
-    vi.mocked(window.prompt).mockReturnValue(CONTRIBUTOR);
-    vi.mocked(api.reserveBounty).mockResolvedValue({ ...openBounty, status: "reserved", contributor: CONTRIBUTOR });
+    vi.mocked(api.reserveBounty).mockResolvedValue({ ...openBounty, status: "reserved", contributor: CONTRIBUTOR, version: 2 });
     await renderBoard();
 
-    await user.click(screen.getByRole("button", { name: "Reserve" }));
+    await user.click(screen.getByTestId("action-button-reserve"));
+    await user.type(await screen.findByLabelText(/contributor stellar address/i), CONTRIBUTOR);
+    await user.click(screen.getByRole("button", { name: "Reserve bounty" }));
 
-    await waitFor(() => expect(api.reserveBounty).toHaveBeenCalledWith("BNTY-300", CONTRIBUTOR));
+    await waitFor(() => expect(api.reserveBounty).toHaveBeenCalledWith("BNTY-300", CONTRIBUTOR, 1));
     expect(window.location.pathname).toBe("/");
+  });
+
+  it("moves focus into the reservation dialog and returns it to Reserve on Escape", async () => {
+    const user = userEvent.setup();
+    await renderBoard();
+
+    const reserveButton = screen.getByTestId("action-button-reserve");
+    reserveButton.focus();
+    await user.click(reserveButton);
+
+    const addressInput = await screen.findByLabelText(/contributor stellar address/i);
+    await waitFor(() => expect(addressInput).toHaveFocus());
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(reserveButton).toHaveFocus());
   });
 
   it("has no axe violations on the rendered bounty board", async () => {

@@ -68,6 +68,12 @@ beforeEach(() => {
   vi.mocked(api.listOpenIssues).mockResolvedValue([]);
   window.prompt = vi.fn();
   window.alert = vi.fn();
+  HTMLDialogElement.prototype.showModal = vi.fn(function showModal(this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+  });
+  HTMLDialogElement.prototype.close = vi.fn(function close(this: HTMLDialogElement) {
+    this.removeAttribute('open');
+  });
 });
 
 describe('Toast notifications for async bounty actions', () => {
@@ -76,20 +82,23 @@ describe('Toast notifications for async bounty actions', () => {
 
     vi.mocked(api.listBounties).mockResolvedValue({ data: [bounty], total: 1, page: 1, pageSize: 10, hasMore: false });
 
-    vi.mocked(window.prompt).mockReturnValue(
-      'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF'
-    );
-
     vi.mocked(api.reserveBounty).mockResolvedValue({
       ...bounty,
       status: 'reserved',
+      contributor: 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF',
+      version: 2,
     });
 
     render(<App />);
 
     await waitFor(() => expect(screen.getByText('Test bounty')).toBeInTheDocument());
 
-    await userEvent.click(screen.getByRole('button', { name: 'Reserve' }));
+    await userEvent.click(screen.getByTestId('action-button-reserve'));
+    await userEvent.type(
+      await screen.findByLabelText(/contributor stellar address/i),
+      'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF'
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Reserve bounty' }));
 
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith('Bounty reserved successfully!')
@@ -99,17 +108,18 @@ describe('Toast notifications for async bounty actions', () => {
   it('shows error toast when reserve fails', async () => {
     vi.mocked(api.listBounties).mockResolvedValue({ data: [{ ...baseBounty, status: 'open' as const }], total: 1, page: 1, pageSize: 10, hasMore: false });
 
-    vi.mocked(window.prompt).mockReturnValue(
-      'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF'
-    );
-
     vi.mocked(api.reserveBounty).mockRejectedValue(new Error('Network error'));
 
     render(<App />);
 
     await waitFor(() => expect(screen.getByText('Test bounty')).toBeInTheDocument());
 
-    await userEvent.click(screen.getByRole('button', { name: 'Reserve' }));
+    await userEvent.click(screen.getByTestId('action-button-reserve'));
+    await userEvent.type(
+      await screen.findByLabelText(/contributor stellar address/i),
+      'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF'
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Reserve bounty' }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Network error'));
   });
@@ -134,7 +144,7 @@ describe('Toast notifications for async bounty actions', () => {
 
     await waitFor(() => expect(screen.getByText('Test bounty')).toBeInTheDocument());
 
-    await userEvent.click(screen.getByRole('button', { name: 'Release' }));
+    await userEvent.click(screen.getByTestId('action-button-release'));
 
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith('Bounty released — payment sent!')
@@ -161,7 +171,7 @@ describe('Toast notifications for async bounty actions', () => {
 
     await waitFor(() => expect(screen.getByText('Test bounty')).toBeInTheDocument());
 
-    await userEvent.click(screen.getByRole('button', { name: 'Refund' }));
+    await userEvent.click(screen.getByTestId('action-button-refund'));
 
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith('Bounty refunded successfully!')

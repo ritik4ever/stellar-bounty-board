@@ -77,7 +77,10 @@ function okResponse<T>(body: T, headers: Record<string, string> = {}) {
   };
 }
 
-function errorResponse(status: number, body: { error?: string } = {}) {
+function errorResponse(
+  status: number,
+  body: { error?: string; code?: string; currentVersion?: number; currentStatus?: string } = {}
+) {
   return {
     ok: false,
     status,
@@ -374,6 +377,36 @@ describe('reserveBounty', () => {
 
     const body = JSON.parse(mockFetch.mock.calls[0][1].body);
     expect(body.expectedVersion).toBeUndefined();
+  });
+
+  it('throws a structured conflict error on 409 with current version and status', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      errorResponse(409, {
+        error: 'Bounty is at version 2, not the expected version 1.',
+        code: 'BOUNTY_VERSION_CONFLICT',
+        currentVersion: 2,
+        currentStatus: 'reserved',
+      })
+    );
+    vi.stubGlobal('fetch', mockFetch);
+
+    const { reserveBounty, ApiError } = await import('./api');
+    const failure = await reserveBounty('BNT-0001', 'GCONTRIBUTOR', 1).catch((err) => err);
+
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure.status).toBe(409);
+    expect(failure.code).toBe('BOUNTY_VERSION_CONFLICT');
+    expect(failure.currentVersion).toBe(2);
+    expect(failure.currentStatus).toBe('reserved');
+  });
+
+  it('does not automatically replay a reserve POST on a transient 503', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(errorResponse(503, { error: 'OUTCOME_UNKNOWN' }));
+    vi.stubGlobal('fetch', mockFetch);
+
+    const { reserveBounty } = await import('./api');
+    await expect(reserveBounty('BNT-0001', 'GCONTRIBUTOR', 1)).rejects.toThrow('OUTCOME_UNKNOWN');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });
 
