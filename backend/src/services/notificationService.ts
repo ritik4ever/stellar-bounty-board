@@ -6,7 +6,12 @@ import {
   notificationJournalEntrySchema,
   sendNotificationInputSchema,
   webhookUrlSchema,
+  type NotificationPreferenceChannels,
 } from '../validation/notification';
+import {
+  traceNotificationDeliveryOutcomeUnknown,
+  traceNotificationDeliverySkippedPreferenceChanged,
+} from './notificationPreferenceTrace';
 
 export interface NotificationRecipient {
   role: string;
@@ -32,27 +37,103 @@ export interface NotificationOptInPreference {
   optIn: boolean;
   email?: string;
   webhookUrl?: string;
+  channels?: NotificationPreferenceChannels;
+  events?: Record<string, boolean>;
   updatedAt?: number;
+}
+
+export interface NotificationPreferenceResponse {
+  address: string;
+  optedIn: boolean;
+  channels: NotificationPreferenceChannels;
+  events: Record<string, boolean>;
+  preference: NotificationOptInPreference | null;
+  supportedTransitions: readonly string[];
 }
 
 const userOptInPreferences = new Map<string, NotificationOptInPreference>();
 
+function deriveChannels(pref: {
+  email?: string;
+  webhookUrl?: string;
+}): NotificationPreferenceChannels {
+  return {
+    email: Boolean(pref.email),
+    webhook: Boolean(pref.webhookUrl),
+    push: true,
+  };
+}
+
+function deriveEvents(optIn: boolean): Record<string, boolean> {
+  return NOTIFICATION_LIFECYCLE_TRANSITIONS.reduce(
+    (acc, transition) => {
+      acc[transition] = optIn;
+      return acc;
+    },
+    {} as Record<string, boolean>,
+  );
+}
+
+function mergeEvents(
+  optIn: boolean,
+  existing: NotificationOptInPreference | undefined,
+  provided: Record<string, boolean> | undefined,
+): Record<string, boolean> {
+  const defaults = deriveEvents(optIn);
+  if (provided) {
+    return { ...defaults, ...provided };
+  }
+  if (existing?.events && existing.optIn === optIn) {
+    return { ...defaults, ...existing.events };
+  }
+  return defaults;
+}
+
 /**
  * Opt a user in or out of bounty lifecycle notifications.
+ *
+ * Updates are keyed by address and preserve stored contact details and channel
+ * choice when a later request omits them, so toggling the same address twice
+ * does not drop its stored channels.
  */
 export function setNotificationOptIn(
   address: string,
   optIn: boolean,
-  options?: { email?: string; webhookUrl?: string }
+  options?: {
+    email?: string;
+    webhookUrl?: string;
+    channels?: Partial<NotificationPreferenceChannels>;
+    events?: Record<string, boolean>;
+  },
 ): NotificationOptInPreference {
+  const normalizedAddress = address.trim();
+  const existing = userOptInPreferences.get(normalizedAddress);
+  const email =
+    options && 'email' in options
+      ? options.email?.trim() || undefined
+      : existing?.email;
+  const webhookUrl =
+    options && 'webhookUrl' in options
+      ? options.webhookUrl?.trim() || undefined
+      : existing?.webhookUrl;
+  const fallbackChannels = existing?.channels ?? deriveChannels({ email, webhookUrl });
+  const channels: NotificationPreferenceChannels = options?.channels
+    ? {
+        email: options.channels.email ?? fallbackChannels.email,
+        webhook: options.channels.webhook ?? fallbackChannels.webhook,
+        push: options.channels.push ?? fallbackChannels.push,
+      }
+    : existing?.channels ?? deriveChannels({ email, webhookUrl });
   const pref: NotificationOptInPreference = {
-    address,
+    address: normalizedAddress,
     optIn,
-    email: options?.email,
-    webhookUrl: options?.webhookUrl,
+    email,
+    webhookUrl,
+    channels,
+    events: mergeEvents(optIn, existing, options?.events),
     updatedAt: Date.now(),
   };
-  userOptInPreferences.set(address, pref);
+  userOptInPreferences.set(normalizedAddress, pref);
   return pref;
 }
 
@@ -60,7 +141,45 @@ export function setNotificationOptIn(
  * Get notification opt-in preference for a given address.
  */
 export function getNotificationOptIn(address: string): NotificationOptInPreference | null {
-  return userOptInPreferences.get(address) ?? null;
+  return userOptInPreferences.get(address.trim()) ?? null;
+}
+
+/**
+ * Builds the documented response body for the Notification preference API.
+ * The stored address, channel choice, and event choices are returned together
+ * so clients can verify what was persisted after a repeated toggle.
+ */
+export function buildNotificationPreferenceResponse(
+  address: string,
+  pref: NotificationOptInPreference | null,
+  optedIn = isNotificationOptedIn(address),
+): NotificationPreferenceResponse {
+  const normalizedAddress = address.trim();
+  return {
+    address: normalizedAddress,
+    optedIn,
+    channels: pref?.channels ?? deriveChannels(pref ?? {}),
+    events: pref?.events ?? deriveEvents(optedIn),
+    preference: pref
+      ? {
+          ...pref,
+          address: pref.address ?? normalizedAddress,
+        }
+      : null,
+    supportedTransitions: NOTIFICATION_LIFECYCLE_TRANSITIONS,
+  };
+}
+
+/**
+ * Returns pending or in-progress delivery references that still target the
+ * given address. Used to trace preference changes made while a delivery is
+ * queued.
+ */
+export function getQueuedNotificationDeliveryRefs(address: string): string[] {
+  const normalizedAddress = address.trim();
+  return getPendingNotificationDeliveries()
+    .filter((entry) => entry.recipients.some((recipient) => recipient.address === normalizedAddress))
+    .map((entry) => entry.deliveryId);
 }
 
 /**
@@ -95,6 +214,24 @@ function getChannel(): NotificationChannel | null {
 
 const DEFAULT_NOTIFICATION_TIMEOUT_MS = 10_000;
 const MAX_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_DELIVERY_ATTEMPTS = 5;
+const MAX_DELIVERY_ATTEMPTS_CAP = 100;
+
+/**
+ * Resolves the bounded number of dispatch attempts for a delivery reference.
+ * A misconfigured env value falls back to the default instead of retrying
+ * forever or disabling retries.
+ */
+export function getMaxDeliveryAttempts(): number {
+  const raw = process.env.NOTIFICATION_MAX_DELIVERY_ATTEMPTS?.trim();
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed > 0 && parsed <= MAX_DELIVERY_ATTEMPTS_CAP) {
+      return parsed;
+    }
+  }
+  return DEFAULT_MAX_DELIVERY_ATTEMPTS;
+}
 
 /**
  * Resolves the outbound HTTP timeout for both SendGrid and webhook calls.
@@ -327,7 +464,7 @@ async function dispatchWebhook(
   return outcomes;
 }
 
-export type NotificationDeliveryStatus = 'in_progress' | 'pending' | 'completed';
+export type NotificationDeliveryStatus = 'in_progress' | 'pending' | 'completed' | 'failed';
 
 export interface NotificationDeliveryEntry {
   deliveryId: string;
@@ -341,6 +478,7 @@ export interface NotificationDeliveryEntry {
   createdAt: number;
   updatedAt: number;
   lastError?: string;
+  outcomeUnknown?: boolean;
 }
 
 export interface NotificationSendOptions {
@@ -502,9 +640,41 @@ export async function sendNotification(
   const journal = deliveryId ? readJournal() : null;
   const existing = deliveryId && journal ? journal.get(deliveryId) : null;
 
-  // If this delivery already fully completed, return previous outcomes without sending duplicate alerts
-  if (existing?.status === 'completed') {
+  // If this delivery already reached a terminal state (completed or exhausted
+  // retries with an unknown outcome), return the stored outcomes without
+  // sending duplicate alerts or replaying any side effects.
+  if (existing?.status === 'completed' || existing?.status === 'failed') {
     return { event: validEvent, channel, outcomes: existing.outcomes };
+  }
+
+  const maxAttempts = getMaxDeliveryAttempts();
+  if (existing && existing.attempts >= maxAttempts) {
+    const failedOutcome: NotificationOutcome = {
+      address: '<batch>',
+      channel,
+      status: 'failed',
+      error: 'outcome_unknown: max delivery attempts reached',
+    };
+    const exhausted: NotificationDeliveryEntry = {
+      ...existing,
+      status: 'failed',
+      updatedAt: Date.now(),
+      lastError: 'outcome_unknown: max delivery attempts reached',
+      outcomeUnknown: true,
+    };
+    journal?.set(deliveryId!, exhausted);
+    if (journal) writeJournal(journal);
+    traceNotificationDeliveryOutcomeUnknown({
+      deliveryRef: deliveryId,
+      event: validEvent,
+      attempts: existing.attempts,
+      maxAttempts,
+    });
+    return {
+      event: validEvent,
+      channel,
+      outcomes: existing.outcomes.length > 0 ? existing.outcomes : [failedOutcome],
+    };
   }
 
   // Preserve previously successful outcomes from an interrupted batch
@@ -543,10 +713,30 @@ export async function sendNotification(
     outcomes.push(...dispatched);
   }
 
+  if (deliveryId) {
+    for (const outcome of outcomes) {
+      if (outcome.status === 'skipped' && outcome.reason === 'opted_out') {
+        traceNotificationDeliverySkippedPreferenceChanged({
+          deliveryRef: deliveryId,
+          event: validEvent,
+          address: outcome.address,
+          channel: outcome.channel,
+        });
+      }
+    }
+  }
+
+  let outcomeUnknown = false;
   if (deliveryId && journal) {
     const anyFailed = outcomes.some((o) => o.status === 'failed');
     const attempts = (existing?.attempts ?? 0) + 1;
-    const status: NotificationDeliveryStatus = anyFailed ? 'pending' : 'completed';
+    const attempted = existing?.attempts ?? 0;
+    outcomeUnknown = anyFailed && attempted + 1 >= maxAttempts;
+    const status: NotificationDeliveryStatus = !anyFailed
+      ? 'completed'
+      : outcomeUnknown
+        ? 'failed'
+        : 'pending';
     const failedOutcome = outcomes.find((o) => o.status === 'failed');
 
     const entry: NotificationDeliveryEntry = {
@@ -560,18 +750,34 @@ export async function sendNotification(
       attempts,
       createdAt: existing?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
-      lastError: failedOutcome?.status === 'failed' ? failedOutcome.error : undefined,
+      lastError: outcomeUnknown
+        ? 'outcome_unknown: max delivery attempts reached'
+        : failedOutcome?.status === 'failed'
+          ? failedOutcome.error
+          : undefined,
+      outcomeUnknown: outcomeUnknown || undefined,
     };
 
     journal.set(deliveryId, entry);
     writeJournal(journal);
+
+    if (outcomeUnknown) {
+      traceNotificationDeliveryOutcomeUnknown({
+        deliveryRef: deliveryId,
+        event: validEvent,
+        attempts,
+        maxAttempts,
+      });
+    }
   }
 
   const failed = outcomes.find((o) => o.status === 'failed');
   if (failed && failed.status === 'failed') {
     logger.error(
       { event: validEvent, deliveryId, err: failed.error },
-      'Notification dispatch failed; delivery left pending for worker retry'
+      outcomeUnknown
+        ? 'Notification dispatch exhausted retries; outcome marked unknown'
+        : 'Notification dispatch failed; delivery left pending for worker retry'
     );
   }
 

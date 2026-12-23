@@ -42,9 +42,19 @@ import {
 import {
   setNotificationOptIn,
   getNotificationOptIn,
-  isNotificationOptedIn,
-  NOTIFICATION_LIFECYCLE_TRANSITIONS,
+  buildNotificationPreferenceResponse,
+  getQueuedNotificationDeliveryRefs,
 } from './services/notificationService';
+import {
+  traceNotificationPreferenceChangedWithQueuedDelivery,
+  traceNotificationPreferenceRejected,
+  traceNotificationPreferenceUpdated,
+} from './services/notificationPreferenceTrace';
+import {
+  notificationAddressSchema,
+  notificationOptInBodySchema,
+  notificationPreferencesBodySchema,
+} from './validation/notification';
 
 import {
   bountyIdSchema,
@@ -74,6 +84,7 @@ import {
 } from './webhooks/signatureVerification';
 import {
   createBountyCreationSignatureMiddleware,
+  createNotificationPreferenceAuthMiddleware,
   createStellarSignatureAuthMiddleware,
 } from './middleware/auth';
 import { idempotencyMiddleware } from './middleware/idempotency';
@@ -2138,25 +2149,214 @@ app.delete(
 
 // ─── Bounty lifecycle notification opt-in preferences ───────────────────────
 
+function notificationValidationMessage(error: z.ZodError): string {
+  const message = error.issues[0]?.message ?? 'Invalid request body.';
+  return /[.!?]$/.test(message) ? message : `${message}.`;
+}
+
+function rejectNotificationPreference(
+  res: Response,
+  req: Request,
+  statusCode: number,
+  reason: string,
+  message: string,
+  address?: unknown
+): void {
+  traceNotificationPreferenceRejected({
+    requestId: req.requestId,
+    operation: `${req.method} ${req.route?.path ?? req.path}`,
+    statusCode,
+    reason,
+    address,
+  });
+  res.status(statusCode).json({ error: message, requestId: req.requestId });
+}
+
+function parseNotificationAddressParam(
+  req: Request,
+  res: Response
+): string | null {
+  const { address: rawAddress } = normalizeRouteParam(req.params.address);
+  if (!rawAddress || rawAddress.trim().length === 0) {
+    rejectNotificationPreference(res, req, 400, 'missing_address', 'address is required.');
+    return null;
+  }
+  const parsed = notificationAddressSchema.safeParse(rawAddress);
+  if (!parsed.success) {
+    rejectNotificationPreference(
+      res,
+      req,
+      400,
+      'invalid_address',
+      notificationValidationMessage(parsed.error),
+      rawAddress
+    );
+    return null;
+  }
+  return parsed.data;
+}
+
+function applyNotificationPreferenceUpdate(
+  req: Request,
+  res: Response,
+  pathAddress?: string
+): void {
+  const parsed = notificationPreferencesBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    rejectNotificationPreference(
+      res,
+      req,
+      400,
+      'invalid_body',
+      notificationValidationMessage(parsed.error),
+      req.body?.address ?? pathAddress
+    );
+    return;
+  }
+
+  const rawAddress = pathAddress ?? parsed.data.address;
+  if (typeof rawAddress !== 'string' || rawAddress.trim().length === 0) {
+    rejectNotificationPreference(res, req, 400, 'missing_address', 'address is required.');
+    return;
+  }
+  const addressResult = notificationAddressSchema.safeParse(rawAddress);
+  if (!addressResult.success) {
+    rejectNotificationPreference(
+      res,
+      req,
+      400,
+      'invalid_address',
+      notificationValidationMessage(addressResult.error),
+      rawAddress
+    );
+    return;
+  }
+  const address = addressResult.data;
+
+  if (parsed.data.address !== undefined && parsed.data.address !== address) {
+    rejectNotificationPreference(
+      res,
+      req,
+      400,
+      'address_mismatch',
+      'Body address must match the request path address.',
+      parsed.data.address
+    );
+    return;
+  }
+
+  if (
+    parsed.data.optIn !== undefined &&
+    parsed.data.optedIn !== undefined &&
+    parsed.data.optIn !== parsed.data.optedIn
+  ) {
+    rejectNotificationPreference(
+      res,
+      req,
+      400,
+      'conflicting_opt_in',
+      'optIn and optedIn must match when both are provided.',
+      address
+    );
+    return;
+  }
+
+  const optIn = parsed.data.optIn ?? parsed.data.optedIn ?? true;
+  const options: {
+    email?: string;
+    webhookUrl?: string;
+    channels?: { email?: boolean; webhook?: boolean; push?: boolean };
+    events?: Record<string, boolean>;
+  } = {};
+  if (Object.prototype.hasOwnProperty.call(parsed.data, 'email')) {
+    options.email = parsed.data.email;
+  }
+  if (Object.prototype.hasOwnProperty.call(parsed.data, 'webhookUrl')) {
+    options.webhookUrl = parsed.data.webhookUrl;
+  }
+  if (parsed.data.channels) {
+    options.channels = parsed.data.channels;
+  }
+  if (parsed.data.events) {
+    options.events = parsed.data.events;
+  }
+
+  const pref = setNotificationOptIn(address, optIn, options);
+  const channels = pref.channels ?? {
+    email: Boolean(pref.email),
+    webhook: Boolean(pref.webhookUrl),
+    push: true,
+  };
+  const queuedDeliveryRefs = getQueuedNotificationDeliveryRefs(address);
+  traceNotificationPreferenceUpdated({
+    requestId: req.requestId,
+    operation: 'update_preferences',
+    address,
+    optIn: pref.optIn,
+    channels,
+    hasEmail: Boolean(pref.email),
+    hasWebhook: Boolean(pref.webhookUrl),
+    queuedDeliveryRefs,
+  });
+  if (queuedDeliveryRefs.length > 0) {
+    traceNotificationPreferenceChangedWithQueuedDelivery({
+      requestId: req.requestId,
+      address,
+      optIn: pref.optIn,
+      channels,
+      queuedDeliveryRefs,
+    });
+  }
+  res.json({ data: buildNotificationPreferenceResponse(address, pref, pref.optIn) });
+}
+
 app.post(
   '/api/notifications/opt-in',
   mutationLimiter,
   requireJsonContentType,
+  createNotificationPreferenceAuthMiddleware(),
   (req: Request, res: Response) => {
     try {
-      const { address, optIn, email, webhookUrl } = req.body ?? {};
-
-      if (!address || typeof address !== 'string') {
-        jsonError(res, req, 400, 'address is required.');
+      const parsed = notificationOptInBodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        rejectNotificationPreference(
+          res,
+          req,
+          400,
+          'invalid_body',
+          notificationValidationMessage(parsed.error),
+          req.body?.address
+        );
         return;
       }
 
-      if (typeof optIn !== 'boolean') {
-        jsonError(res, req, 400, 'optIn must be a boolean.');
-        return;
-      }
-
+      const { address, optIn, email, webhookUrl } = parsed.data;
       const pref = setNotificationOptIn(address, optIn, { email, webhookUrl });
+      const channels = pref.channels ?? {
+        email: Boolean(pref.email),
+        webhook: Boolean(pref.webhookUrl),
+        push: true,
+      };
+      const queuedDeliveryRefs = getQueuedNotificationDeliveryRefs(address);
+      traceNotificationPreferenceUpdated({
+        requestId: req.requestId,
+        operation: 'opt_in',
+        address,
+        optIn: pref.optIn,
+        channels,
+        hasEmail: Boolean(pref.email),
+        hasWebhook: Boolean(pref.webhookUrl),
+        queuedDeliveryRefs,
+      });
+      if (queuedDeliveryRefs.length > 0) {
+        traceNotificationPreferenceChangedWithQueuedDelivery({
+          requestId: req.requestId,
+          address,
+          optIn: pref.optIn,
+          channels,
+          queuedDeliveryRefs,
+        });
+      }
       res.json({ data: pref });
     } catch (error) {
       sendError(res, req, error);
@@ -2166,14 +2366,16 @@ app.post(
 
 app.get('/api/notifications/opt-in/:address', (req: Request, res: Response) => {
   try {
-    const { address } = normalizeRouteParam(req.params.address);
+    const address = parseNotificationAddressParam(req, res);
+    if (address === null) return;
     const pref = getNotificationOptIn(address);
+    const view = buildNotificationPreferenceResponse(address, pref);
     res.json({
       data: {
-        address,
-        optedIn: isNotificationOptedIn(address),
-        preference: pref,
-        supportedTransitions: NOTIFICATION_LIFECYCLE_TRANSITIONS,
+        address: view.address,
+        optedIn: view.optedIn,
+        preference: view.preference,
+        supportedTransitions: view.supportedTransitions,
       },
     });
   } catch (error) {
@@ -2183,28 +2385,10 @@ app.get('/api/notifications/opt-in/:address', (req: Request, res: Response) => {
 
 app.get('/api/notification-preferences/:address', (req: Request, res: Response) => {
   try {
-    const { address } = normalizeRouteParam(req.params.address);
+    const address = parseNotificationAddressParam(req, res);
+    if (address === null) return;
     const pref = getNotificationOptIn(address);
-    res.json({
-      data: {
-        address,
-        optedIn: isNotificationOptedIn(address),
-        channels: {
-          email: Boolean(pref?.email),
-          webhook: Boolean(pref?.webhookUrl),
-          push: true,
-        },
-        events: NOTIFICATION_LIFECYCLE_TRANSITIONS.reduce(
-          (acc, t) => {
-            acc[t] = isNotificationOptedIn(address);
-            return acc;
-          },
-          {} as Record<string, boolean>
-        ),
-        preference: pref,
-        supportedTransitions: NOTIFICATION_LIFECYCLE_TRANSITIONS,
-      },
-    });
+    res.json({ data: buildNotificationPreferenceResponse(address, pref) });
   } catch (error) {
     sendError(res, req, error);
   }
@@ -2214,39 +2398,11 @@ app.put(
   '/api/notification-preferences/:address',
   mutationLimiter,
   requireJsonContentType,
+  createNotificationPreferenceAuthMiddleware(),
   (req: Request, res: Response) => {
     try {
-      const { address } = req.params;
-      const { optIn = true, email, webhookUrl, channels, events } = req.body ?? {};
-
-      if (!address || typeof address !== 'string') {
-        jsonError(res, req, 400, 'address is required.');
-        return;
-      }
-
-      const pref = setNotificationOptIn(address, Boolean(optIn), { email, webhookUrl });
-      res.json({
-        data: {
-          address,
-          optedIn: pref.optIn,
-          channels: channels ?? {
-            email: Boolean(pref.email),
-            webhook: Boolean(pref.webhookUrl),
-            push: true,
-          },
-          events:
-            events ??
-            NOTIFICATION_LIFECYCLE_TRANSITIONS.reduce(
-              (acc, t) => {
-                acc[t] = pref.optIn;
-                return acc;
-              },
-              {} as Record<string, boolean>
-            ),
-          preference: pref,
-          supportedTransitions: NOTIFICATION_LIFECYCLE_TRANSITIONS,
-        },
-      });
+      const { address } = normalizeRouteParam(req.params.address);
+      applyNotificationPreferenceUpdate(req, res, address);
     } catch (error) {
       sendError(res, req, error);
     }
@@ -2257,38 +2413,10 @@ app.put(
   '/api/notification-preferences',
   mutationLimiter,
   requireJsonContentType,
+  createNotificationPreferenceAuthMiddleware(),
   (req: Request, res: Response) => {
     try {
-      const { address, optIn = true, email, webhookUrl, channels, events } = req.body ?? {};
-
-      if (!address || typeof address !== 'string') {
-        jsonError(res, req, 400, 'address is required.');
-        return;
-      }
-
-      const pref = setNotificationOptIn(address, Boolean(optIn), { email, webhookUrl });
-      res.json({
-        data: {
-          address,
-          optedIn: pref.optIn,
-          channels: channels ?? {
-            email: Boolean(pref.email),
-            webhook: Boolean(pref.webhookUrl),
-            push: true,
-          },
-          events:
-            events ??
-            NOTIFICATION_LIFECYCLE_TRANSITIONS.reduce(
-              (acc, t) => {
-                acc[t] = pref.optIn;
-                return acc;
-              },
-              {} as Record<string, boolean>
-            ),
-          preference: pref,
-          supportedTransitions: NOTIFICATION_LIFECYCLE_TRANSITIONS,
-        },
-      });
+      applyNotificationPreferenceUpdate(req, res);
     } catch (error) {
       sendError(res, req, error);
     }
