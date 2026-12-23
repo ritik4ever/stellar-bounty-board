@@ -130,6 +130,41 @@ When multiple events occur within the same ledger (sharing the same `ledger` seq
 - On restart or resumption from that cursor, subsequent polls begin strictly after that boundary, ensuring no events in the ledger are skipped or duplicated.
 - **Restart between event write and cursor persistence (#1934, SBB-2026-462):** Because `indexed-events.json` is written atomically before `indexed-events.cursor.json`, a crash or write failure between the two writes leaves the cursor at the previous checkpoint (or missing/unreadable, falling back to the last persisted event ID). Failed atomic writes clean up their unique temporary files, `startWorker` serializes overlapping poll ticks, and on restart replayed events are deduplicated by `id` or `(ledger, event_index)` chain position, ensuring each confirmed event is applied once in order and the cursor checkpoint heals on the next successful poll.
 
+## JSON bounty store crash boundary (#1920, SBB-2026-455)
+
+Workers and jobs that drive the funding, reservation, submission, and payout flow
+commit bounty state through the JSON store in `backend/src/services/bountyStore.ts`.
+Every durable write goes through `atomicWriteJson`: the serialized payload is written
+to a unique sibling temp file (`.<store>.tmp-<pid>-<timestamp>`), flushed with
+`fs.fsyncSync`, renamed over the target (`bounties.json` or
+`bounties.audit.json`), and the containing directory is then fsynced so the rename
+survives power loss. Status transitions commit the new status, the incremented
+`version`, and the appended `events[]` entry in that single atomic write, with the
+audit append coupled and rolled back on failure (`persistTransitionWithAudit`).
+
+- **Crash between the temp-file write and the rename:** nothing is committed. The
+  durable store keeps the prior version and event history, and the stranded temp
+  payload is inert; the next store open sweeps temp files stranded longer than five
+  minutes (younger temp files are preserved so a concurrent in-flight writer in
+  another process is never disturbed). A replayed transition then commits exactly
+  once: one version bump, one appended event, one audit record, and a second replay
+  is rejected without duplicating any of them.
+- **Crash between the store rename and the audit append:** the committed record
+  keeps exactly one durable version and a complete `events[]` history. A replayed
+  transition is rejected as a status conflict instead of duplicating state, and the
+  Postgres audit backfill (`backfillBountiesToPostgresAuditLog`) reconstructs the
+  missing audit trail from the persisted event history once, staying idempotent
+  across reruns.
+- **Flush failure:** a failed payload fsync fails the write closed before the
+  rename, leaving the prior durable version and its event history intact, with the
+  failed write's temp file removed.
+
+Regression coverage:
+`npm --prefix backend test -- test/jsonBountyStoreCrashRecovery.test.ts`
+(alongside `test/jsonBountyStoreBoundary.test.ts` for the audit-append failure
+rollback). All fixtures use isolated temporary store and audit files; no RPC
+endpoints, webhooks, or live funds are involved.
+
 ## Event backfill
 
 `eventBackfill.js` re-reads a bounded ledger range and merges the events into
