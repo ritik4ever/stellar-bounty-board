@@ -40,6 +40,7 @@ export type FreighterErrorCode =
   | "NO_FREIGHTER"
   | "NOT_CONNECTED"
   | "WRONG_NETWORK"
+  | "ACCOUNT_CHANGED"
   | "USER_REJECTED"
   | "SIGNING_FAILED";
 
@@ -62,8 +63,8 @@ export interface FreighterActions {
   signPayload: (payload: Record<string, unknown>) => Promise<{ signature: string; publicKey: string }>;
 }
 
-function freighterError(code: FreighterErrorCode, message: string): FreighterError {
-  return { code, message };
+function freighterError(code: FreighterErrorCode, message: string): FreighterError & Error {
+  return Object.assign(new Error(message), { code });
 }
 
 function isFreighterInstalled(): boolean {
@@ -208,18 +209,78 @@ export function useFreighter(): FreighterState & FreighterActions {
   const signPayload = useCallback(
     async (payload: Record<string, unknown>) => {
       if (!isFreighterInstalled()) {
-        throw freighterError("NO_FREIGHTER", "Freighter wallet is not installed.");
+        const err = freighterError("NO_FREIGHTER", "Freighter wallet is not installed.");
+        if (mountedRef.current) setError(err);
+        throw err;
       }
 
       if (!isConnected || !publicKey) {
-        throw freighterError("NOT_CONNECTED", "Freighter wallet is not connected.");
+        const err = freighterError("NOT_CONNECTED", "Freighter wallet is not connected.");
+        if (mountedRef.current) setError(err);
+        throw err;
       }
 
       if (!isOnCorrectNetwork) {
-        throw freighterError(
+        const err = freighterError(
           "WRONG_NETWORK",
           `Wrong network. Please switch to ${STELLAR_NETWORK} in Freighter.`
         );
+        if (mountedRef.current) setError(err);
+        throw err;
+      }
+
+      // Re-verify live Freighter connection, network, and active signer right before signing
+      // so account or network switches in the extension cannot silently sign with stale state.
+      const { isConnected: liveConnected } = await window.freighter!.isConnected();
+      if (!liveConnected) {
+        const err = freighterError("NOT_CONNECTED", "Freighter wallet is not connected.");
+        if (mountedRef.current) {
+          setIsConnected(false);
+          setPublicKey(null);
+          setIsOnCorrectNetwork(false);
+          setError(err);
+        }
+        throw err;
+      }
+
+      const correctNetwork = await checkNetwork();
+      if (!correctNetwork) {
+        const err = freighterError(
+          "WRONG_NETWORK",
+          `Wrong network. Please switch to ${STELLAR_NETWORK} in Freighter.`
+        );
+        if (mountedRef.current) {
+          setIsOnCorrectNetwork(false);
+          setError(err);
+        }
+        throw err;
+      }
+
+      const livePublicKey = await window.freighter!.getPublicKey();
+      if (!livePublicKey) {
+        const err = freighterError("NOT_CONNECTED", "Freighter wallet is not connected.");
+        if (mountedRef.current) {
+          setIsConnected(false);
+          setPublicKey(null);
+          setError(err);
+        }
+        throw err;
+      }
+
+      if (livePublicKey !== publicKey) {
+        const err = freighterError(
+          "ACCOUNT_CHANGED",
+          "Freighter account changed before signing. Please review and try again."
+        );
+        if (mountedRef.current) {
+          setPublicKey(livePublicKey);
+          setError(err);
+        }
+        throw err;
+      }
+
+      if (mountedRef.current) {
+        setError(null);
       }
 
       try {
@@ -231,12 +292,25 @@ export function useFreighter(): FreighterState & FreighterActions {
           networkPassphrase: STELLAR_NETWORK_PASSPHRASE,
         });
 
-        return { signature, publicKey };
-      } catch (err: any) {
-        if (err?.code === 4 || err?.message?.includes("reject") || err?.message?.includes("cancel")) {
-          throw freighterError("USER_REJECTED", "Signing was rejected in Freighter.");
+        return { signature, publicKey: livePublicKey };
+      } catch (err: unknown) {
+        const errObj = err as { code?: number; message?: string } | null;
+        const msg = errObj?.message ?? "";
+        if (
+          errObj?.code === 4 ||
+          msg.toLowerCase().includes("reject") ||
+          msg.toLowerCase().includes("cancel")
+        ) {
+          const fErr = freighterError("USER_REJECTED", "Signing was rejected in Freighter.");
+          if (mountedRef.current) setError(fErr);
+          throw fErr;
         }
-        throw freighterError("SIGNING_FAILED", err?.message ?? "Failed to sign payload with Freighter.");
+        const fErr = freighterError(
+          "SIGNING_FAILED",
+          msg || "Failed to sign payload with Freighter."
+        );
+        if (mountedRef.current) setError(fErr);
+        throw fErr;
       }
     },
     [isConnected, publicKey, isOnCorrectNetwork]
