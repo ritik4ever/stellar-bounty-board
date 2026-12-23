@@ -1046,10 +1046,60 @@ select {
 
 .action-row--detail {
   justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .action-row--detail button {
   flex: 0 1 auto;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.maintainer-review-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border-color, #e5e7eb);
+  border-radius: 10px;
+  background: var(--bg-surface-secondary, #fafbfa);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.maintainer-review-summary__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.maintainer-review-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+  color: #b91c1c;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.maintainer-review-recovery p {
+  margin: 0;
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 /* ---- Bounty activity timeline ---- */
@@ -3292,6 +3342,9 @@ select {
   background: var(--bg-surface-secondary, #fafbfa);
   border: 1px solid var(--border-color, #e5e7eb);
   border-radius: 12px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .dispute-panel__header {
@@ -3353,9 +3406,12 @@ select {
 .dispute-panel__window-info {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 16px;
   font-size: 0.88rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .dispute-panel__window-active {
@@ -3430,8 +3486,46 @@ select {
 .dispute-panel__row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   font-size: 0.9rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dispute-panel__row code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  max-width: 100%;
+}
+
+.dispute-panel__boundary-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-color, #e5e7eb);
+  border-radius: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.dispute-panel__destinations {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.dispute-panel__boundary-warning {
+  font-size: 0.85rem;
+  color: #b45309;
+  font-weight: 500;
 }
 
 .dispute-panel__quote {
@@ -3489,9 +3583,41 @@ select {
 .dispute-panel__resolve-refund {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
   cursor: pointer;
+}
+
+@media (max-width: 480px) {
+  .action-row--detail button {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .maintainer-review-summary {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+
+  .dispute-panel {
+    padding: 14px;
+  }
+
+  .dispute-panel__resolution-buttons {
+    flex-direction: column;
+  }
+
+  .dispute-panel__resolve-release,
+  .dispute-panel__resolve-refund,
+  .dispute-panel__raise-trigger,
+  .dispute-panel__submit-btn {
+    width: 100%;
+  }
 }
 
 /* ── Notification Preferences Settings Page (#830) ────────────────────────── */
