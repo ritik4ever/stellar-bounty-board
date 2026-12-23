@@ -29,7 +29,6 @@ import {
   listOpenIssues,
   releaseBountySigned,
   refundBountySigned,
-  reserveBounty,
   submitBounty,
   bulkBountyAction,
   type BulkActionResult,
@@ -51,6 +50,7 @@ import MaintainerDashboard from './MaintainerDashboard';
 import NotificationSettingsPage from './NotificationSettingsPage';
 import ErrorBoundary from './ErrorBoundary';
 import SubmissionChecklistModal, { type SubmissionFormData } from './SubmissionChecklistModal';
+import ReserveBountyDialog from './ReserveBountyDialog';
 import { useI18n, LanguageSwitcher } from './i18n/I18nContext';
 
 const DARK_MODE_KEY = 'stellar-bounty-board-theme';
@@ -238,6 +238,11 @@ function App() {
   const [submissionModalSubmitting, setSubmissionModalSubmitting] = useState(false);
   const [submissionModalError, setSubmissionModalError] = useState<string | null>(null);
   const submissionReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  // #1796–#1799 — contributor reservation dialog (version conflict recovery,
+  // keyboard/screen-reader support, narrow-width layout).
+  const [reserveDialogBounty, setReserveDialogBounty] = useState<Bounty | null>(null);
+  const reserveReturnFocusRef = useRef<HTMLElement | null>(null);
 
   // #829 — maintainer bulk-actions (multi-select release/refund)
   const [selectedBountyIds, setSelectedBountyIds] = useState<string[]>([]);
@@ -444,21 +449,27 @@ function App() {
     [navigate]
   );
 
-  async function handleReserve(bounty: Bounty) {
-    const contributor = window.prompt('Contributor Stellar address', bounty.contributor ?? '');
-    if (!contributor) return;
-    const contributorError = validateStellarPublicKey(contributor);
-    if (contributorError) {
-      window.alert(contributorError);
-      return;
-    }
-    try {
-      await reserveBounty(bounty.id, contributor.trim());
-      await refresh();
-      toast.success('Bounty reserved successfully!');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to reserve bounty.');
-    }
+  function handleReserve(bounty: Bounty) {
+    reserveReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setReserveDialogBounty(bounty);
+  }
+
+  function closeReserveDialog() {
+    setReserveDialogBounty(null);
+    window.requestAnimationFrame(() => {
+      reserveReturnFocusRef.current?.focus();
+      reserveReturnFocusRef.current = null;
+    });
+  }
+
+  async function handleReserved(updated: Bounty) {
+    closeReserveDialog();
+    if (detailId === updated.id) setDetailBounty(updated);
+    // keep the dialog's parent list in sync with the reserved record
+    setBounties((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    await refresh();
+    toast.success('Bounty reserved successfully!');
   }
 
   async function handleSubmit(bounty: Bounty) {
@@ -655,7 +666,7 @@ function App() {
   ) {
     const onClick = (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
-      if (action.action === 'reserve') void handleReserve(bounty);
+      if (action.action === 'reserve') handleReserve(bounty);
       else if (action.action === 'submit') void handleSubmit(bounty);
       else if (action.action === 'release') void handleRelease(bounty);
       else if (action.action === 'refund') void handleRefund(bounty);
@@ -1336,6 +1347,14 @@ function App() {
           </>
         )}
       </main>
+
+      {reserveDialogBounty && (
+        <ReserveBountyDialog
+          bounty={reserveDialogBounty}
+          onClose={closeReserveDialog}
+          onReserved={handleReserved}
+        />
+      )}
 
       {submissionModalBounty && (
         <SubmissionChecklistModal

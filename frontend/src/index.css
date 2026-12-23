@@ -1620,7 +1620,8 @@ select {
   .panel-header__actions,
   .action-row,
   .copy-button-wrapper,
-  .submission-modal {
+  .submission-modal,
+  .reserve-modal {
     display: none !important;
   }
 
@@ -3786,4 +3787,231 @@ select {
 
 .contributor-dashboard__state--empty {
   border-style: dotted;
+}
+
+/* ==========================================================================
+   Contributor reservation dialog (#1796, #1797, #1798, #1799)
+   - Sized in rem so 200% text zoom reflows instead of clipping.
+   - Every value wraps with overflow-wrap:anywhere at 320px.
+   - Actions stack vertically under 480px with 44px tap targets.
+   ========================================================================== */
+
+.reserve-modal {
+  border: none;
+  border-radius: 28px;
+  padding: 0;
+  background: var(--surface-strong);
+  box-shadow: 0 32px 100px rgba(60, 43, 17, 0.22);
+  max-width: 560px;
+  width: calc(100% - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.reserve-modal::backdrop {
+  background: rgba(31, 36, 33, 0.48);
+  backdrop-filter: blur(4px);
+}
+
+.reserve-modal__inner {
+  position: relative;
+  padding: 28px;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.reserve-modal__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  padding-right: 2.5rem;
+}
+
+.reserve-modal__header h2 {
+  margin: 6px 0 0;
+  font-size: 1.4rem;
+  line-height: 1.25;
+}
+
+.reserve-modal__intro {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.reserve-modal__summary {
+  border: 1px solid rgba(54, 63, 59, 0.12);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.reserve-modal__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  min-width: 0;
+}
+
+.reserve-modal__facts div {
+  min-width: 0;
+}
+
+.reserve-modal__facts dt {
+  font-family: 'IBM Plex Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.reserve-modal__facts dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.reserve-modal__maintainer {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.reserve-modal__form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.reserve-modal__form label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.reserve-modal__form input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.reserve-modal__conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  text-align: left;
+}
+
+.reserve-modal__conflict svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.reserve-modal__conflict > div {
+  min-width: 0;
+}
+
+.reserve-modal__conflict-title {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.reserve-modal__conflict-text,
+.reserve-modal__conflict-hint {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+.reserve-modal__notice {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(30, 143, 111, 0.1);
+  border: 1px solid rgba(30, 143, 111, 0.35);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.reserve-modal__notice:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.reserve-modal__actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.reserve-modal__actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+@media (max-width: 480px) {
+  .reserve-modal {
+    width: calc(100% - 16px);
+    max-width: 100%;
+    border-radius: 20px;
+    max-height: calc(100dvh - 16px);
+  }
+
+  .reserve-modal__inner {
+    padding: 18px 14px;
+    gap: 12px;
+  }
+
+  .reserve-modal__facts {
+    grid-template-columns: 1fr;
+  }
+
+  .reserve-modal__actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .reserve-modal__actions button {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 320px) {
+  .reserve-modal__inner {
+    padding: 14px 10px;
+  }
+
+  .reserve-modal__header h2 {
+    font-size: 1.2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reserve-modal {
+    scroll-behavior: auto;
+  }
 }

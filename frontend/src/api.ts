@@ -19,7 +19,36 @@ const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 const READ_RETRY_ATTEMPTS = 3;
 const READ_RETRY_BASE_DELAY_MS = 500;
 
-type ApiBody<T> = T & { error?: string };
+type ApiBody<T> = T & {
+  error?: string;
+  code?: string;
+  currentVersion?: number;
+  currentStatus?: string;
+};
+
+/**
+ * Structured API failure. Keeps the HTTP status and the conflict metadata the
+ * backend sends (code, currentVersion, currentStatus) so the reservation flow
+ * can offer a precise recovery path for a 409 version conflict.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly currentVersion?: number;
+  readonly currentStatus?: string;
+
+  constructor(
+    message: string,
+    options: { status: number; code?: string; currentVersion?: number; currentStatus?: string }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = options.status;
+    this.code = options.code;
+    this.currentVersion = options.currentVersion;
+    this.currentStatus = options.currentStatus;
+  }
+}
 
 type RequestOptions = RequestInit & {
   retry?: boolean;
@@ -39,7 +68,12 @@ async function parseResponse<T>(response: Response): Promise<T> {
   const body = (await response.json().catch(() => ({}))) as ApiBody<T>;
 
   if (!response.ok) {
-    throw new Error(body.error ?? 'Unexpected API error');
+    throw new ApiError(body.error ?? 'Unexpected API error', {
+      status: response.status,
+      code: body.code,
+      currentVersion: body.currentVersion,
+      currentStatus: body.currentStatus,
+    });
   }
 
   return body;
@@ -320,6 +354,10 @@ export async function reserveBounty(
 ): Promise<Bounty> {
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/reserve`, {
     method: 'POST',
+    // A reserve write must not be replayed automatically on a transient error:
+    // one explicit click sends one request, and conflict recovery is handled by
+    // the dialog with the refreshed version instead.
+    retry: false,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ contributor, expectedVersion }),
   });
