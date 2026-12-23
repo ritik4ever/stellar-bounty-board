@@ -61,11 +61,14 @@ beforeEach(() => {
   storeFile = path.join(os.tmpdir(), `open-issues-test-${randomUUID()}.json`);
   fs.writeFileSync(storeFile, '[]', 'utf8');
   process.env.BOUNTY_STORE_PATH = storeFile;
+  delete process.env.OPEN_ISSUES_REPO;
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   globalThis.fetch = originalFetch;
   delete process.env.BOUNTY_STORE_PATH;
+  delete process.env.OPEN_ISSUES_REPO;
   try {
     fs.unlinkSync(storeFile);
   } catch {
@@ -388,5 +391,187 @@ describe('GET /api/open-issues — idempotency', () => {
 
     expect(resWithoutKey.body.data[0].id).toBe('GH-42');
     expect(resWithEmptyKey.body.data[0].id).toBe('GH-42');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Edge & failure states: empty list, multi-page repo, 403 secondary rate limit
+// ---------------------------------------------------------------------------
+
+describe('GET /api/open-issues — edge and failure states', () => {
+  it('handles an empty issue list, sets 10-minute cache headers, and avoids duplicate upstream fetches', async () => {
+    process.env.OPEN_ISSUES_REPO = 'acme/empty-repo';
+    const fetchMock = makeSuccessfulFetch([]);
+    (globalThis as any).fetch = fetchMock;
+
+    const app = await getApp();
+    const { getOpenIssuesStatus } = await import('../src/services/openIssues');
+
+    const first = await request(app).get('/api/open-issues').expect(200);
+    expect(first.body).toEqual({ data: [] });
+    expect(first.headers['cache-control']).toBe('max-age=600');
+    expect(getOpenIssuesStatus()).toBe('up');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/acme/empty-repo/issues?state=open&per_page=30',
+      expect.objectContaining({ headers: expect.any(Object) })
+    );
+
+    // Second request within the 10-minute cache TTL is served from cache with no duplicate fetch.
+    const second = await request(app).get('/api/open-issues').expect(200);
+    expect(second.body).toEqual({ data: [] });
+    expect(second.headers['cache-control']).toBe('max-age=600');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles a repository with many pages, preserves issue numbers, filters PRs, and caches for 10 minutes', async () => {
+    process.env.OPEN_ISSUES_REPO = 'acme/many-pages-repo';
+    const pageOnePayload = Array.from({ length: 30 }, (_, idx) => {
+      const issueNumber = 100 + idx;
+      if (idx % 10 === 0) {
+        return {
+          number: issueNumber,
+          title: `PR #${issueNumber}`,
+          labels: [{ name: 'pr' }],
+          body: 'Pull request body.',
+          pull_request: { url: `https://api.github.com/repos/acme/many-pages-repo/pulls/${issueNumber}` },
+        };
+      }
+      return {
+        number: issueNumber,
+        title: `Issue #${issueNumber}`,
+        labels: [{ name: 'enhancement' }],
+        body: `Summary for issue ${issueNumber}.\n\nExtra details.`,
+      };
+    });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (key: string) => {
+          if (key === 'x-ratelimit-remaining') return '4999';
+          if (key === 'link') {
+            return '<https://api.github.com/repos/acme/many-pages-repo/issues?state=open&per_page=30&page=2>; rel="next", <https://api.github.com/repos/acme/many-pages-repo/issues?state=open&per_page=30&page=5>; rel="last"';
+          }
+          return null;
+        },
+      },
+      json: async () => pageOnePayload,
+    });
+    (globalThis as any).fetch = fetchMock;
+
+    const app = await getApp();
+    const { getOpenIssuesStatus } = await import('../src/services/openIssues');
+
+    const res = await request(app).get('/api/open-issues').expect(200);
+    expect(res.headers['cache-control']).toBe('max-age=600');
+    expect(getOpenIssuesStatus()).toBe('up');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/acme/many-pages-repo/issues?state=open&per_page=30',
+      expect.objectContaining({ headers: expect.any(Object) })
+    );
+
+    // 30 items total, 3 PRs (indices 0, 10, 20) filtered out -> 27 issues
+    expect(res.body.data).toHaveLength(27);
+    expect(res.body.data[0]).toEqual({
+      id: 'GH-101',
+      title: 'Issue #101',
+      labels: ['enhancement'],
+      summary: 'Summary for issue 101.',
+      impact: 'starter',
+    });
+    expect(res.body.data[res.body.data.length - 1].id).toBe('GH-129');
+
+    // Subsequent call within 10-minute window reuses cache without duplicate upstream fetches
+    const cachedRes = await request(app).get('/api/open-issues').expect(200);
+    expect(cachedRes.body.data).toHaveLength(27);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles GitHub 403 secondary rate limit with rate-limited status and valid response shape', async () => {
+    process.env.OPEN_ISSUES_REPO = 'acme/rate-limited-repo';
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      headers: {
+        get: (key: string) => {
+          if (key === 'x-ratelimit-remaining') return '4950';
+          if (key === 'retry-after') return '60';
+          return null;
+        },
+      },
+      json: async () => ({
+        message:
+          'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
+        documentation_url:
+          'https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits',
+      }),
+    });
+    (globalThis as any).fetch = fetchMock;
+
+    const app = await getApp();
+    const { getOpenIssuesStatus } = await import('../src/services/openIssues');
+
+    const res = await request(app).get('/api/open-issues').expect(200);
+    expect(res.body).toEqual({ data: [] });
+    expect(res.headers['cache-control']).toBe('max-age=600');
+    expect(getOpenIssuesStatus()).toBe('rate-limited');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/acme/rate-limited-repo/issues?state=open&per_page=30',
+      expect.objectContaining({ headers: expect.any(Object) })
+    );
+  });
+
+  it('transitions from up to rate-limited when 10-minute cache expires and GitHub returns 403 secondary rate limit', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+
+    process.env.OPEN_ISSUES_REPO = 'acme/expiring-cache-repo';
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: () => '4999' },
+        json: async () => [GITHUB_ISSUE],
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        headers: {
+          get: (key: string) => (key === 'retry-after' ? '60' : null),
+        },
+        json: async () => ({
+          message: 'You have exceeded a secondary rate limit.',
+        }),
+      });
+    (globalThis as any).fetch = fetchMock;
+
+    const app = await getApp();
+    const { getOpenIssuesStatus } = await import('../src/services/openIssues');
+
+    // Initial fetch primes the 10-minute cache
+    const first = await request(app).get('/api/open-issues').expect(200);
+    expect(first.body.data).toHaveLength(1);
+    expect(first.body.data[0].id).toBe('GH-42');
+    expect(getOpenIssuesStatus()).toBe('up');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Within 10 minutes (9m59s): still served from cache, no duplicate fetch
+    vi.advanceTimersByTime(9 * 60 * 1000 + 59 * 1000);
+    const cached = await request(app).get('/api/open-issues').expect(200);
+    expect(cached.body.data).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Past 10 minutes: cache expires, upstream 403 secondary rate limit triggers
+    vi.advanceTimersByTime(2 * 1000);
+    const afterExpiry = await request(app).get('/api/open-issues').expect(200);
+    expect(afterExpiry.body).toEqual({ data: [] });
+    expect(afterExpiry.headers['cache-control']).toBe('max-age=600');
+    expect(getOpenIssuesStatus()).toBe('rate-limited');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
