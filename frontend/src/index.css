@@ -410,6 +410,13 @@ textarea {
 }
 
 .filter-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
   border-radius: 999px;
   padding: 8px 12px;
   border: 1px solid rgba(54, 63, 59, 0.14);
@@ -726,13 +733,19 @@ textarea:focus {
 .board-sort {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .board-sort__label {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 14px;
   color: var(--muted);
   cursor: pointer;
@@ -751,6 +764,7 @@ textarea:focus {
 .board-sort select {
   width: auto;
   min-width: 100px;
+  max-width: 100%;
   border-radius: 18px;
   border: 1px solid rgba(54, 63, 59, 0.14);
   background: rgba(255, 255, 255, 0.72);
@@ -774,14 +788,121 @@ textarea:focus {
   border-radius: 22px;
   border: 1px solid rgba(54, 63, 59, 0.1);
   background: rgba(255, 255, 255, 0.58);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(54, 63, 59, 0.14);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.search-box:focus-within {
+  border-color: var(--mint);
+}
+
+.search-box svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.search-box input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 10px 0;
+  color: var(--ink);
+}
+
+.search-box input:focus {
+  outline: none;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.reward-range-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.reward-range-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reward-range-inputs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.reward-range-input {
+  width: 90px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  font-size: 13px;
+  border-radius: 6px;
+  border: 1px solid var(--border, var(--line));
+}
+
+.active-range-badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: rgba(30, 189, 147, 0.1);
+  color: #1ebd93;
+  font-weight: 600;
+}
+
+.reward-range-clear {
+  max-width: 100%;
+  white-space: normal;
+  font-size: 12px;
+  padding: 2px 6px;
+  color: var(--muted);
 }
 
 .pagination-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 16px;
   margin-top: 24px;
+}
+
+.pagination-controls span {
+  min-width: 0;
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .pagination-controls button {
@@ -812,6 +933,14 @@ textarea:focus {
 .board-filters__header p {
   margin: 6px 0 0;
   color: var(--muted);
+}
+
+.board-filters__header .board-filters__count {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .filter-grid {
@@ -2878,7 +3007,8 @@ select {
   .submission-modal,
   .disconnect-modal,
   .bulk-toolbar,
-  .bulk-results {
+  .bulk-results,
+  .board-filters {
     max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
@@ -2889,6 +3019,48 @@ select {
   .page-shell {
     padding-left: 12px;
     padding-right: 12px;
+  }
+
+  /* 1b. Board filters wrap instead of clipping at 320px / 200% text zoom */
+  .board-filters {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .board-filters__header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .board-sort {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .board-sort select {
+    width: 100%;
+  }
+
+  .filter-chip {
+    flex: 0 1 auto;
+  }
+
+  .reward-range-inputs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .reward-range-input {
+    width: 100%;
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .pagination-controls {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
   }
 
   /* 2. Tap targets meet 44px minimum for touch accessibility */
@@ -2992,6 +3164,20 @@ select {
   .dashboard h1 {
     font-size: 1.5rem;
     line-height: 1.25;
+  }
+
+  /* Board filters 320px adjustments (#1793) */
+  .board-filters {
+    padding: 10px;
+    border-radius: 16px;
+  }
+
+  .filter-chips {
+    gap: 6px;
+  }
+
+  .board-sort select {
+    min-width: 0;
   }
 
   /* Recommendations panel 320px small-viewport adjustments (#1288) */
