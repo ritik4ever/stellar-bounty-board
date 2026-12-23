@@ -172,6 +172,14 @@ export interface BountyRecord {
   disputedAt?: number;
   /** Reason provided by the contributor for disputing the bounty. */
   disputeReason?: string;
+  /** Final arbiter resolution preserving one decision and payee. */
+  disputeResolution?: {
+    decision: 'contributor' | 'maintainer';
+    payee: string;
+    arbiter: string;
+    resolvedAt: number;
+    transactionHash?: string;
+  };
   /** Unix timestamp in seconds of the last admin alert sent for this stuck dispute. */
   lastDisputeAlertAt?: number;
   /** Whether the linked pull request has been confirmed merged via webhook. */
@@ -1807,33 +1815,66 @@ export async function resolveDisputeBounty(
   id: string,
   arbiter: string,
   release: boolean,
-  transactionHash?: string
+  transactionHash?: string,
+  expectedVersion?: number
 ): Promise<BountyRecord> {
   return withStoreLock(async () => {
     const records = listBounties();
     const bounty = findBounty(records, id);
 
+    const configuredArbiter = process.env.ARBITER_ADDRESS?.trim();
+    if (configuredArbiter && arbiter !== configuredArbiter) {
+      const err = new Error('Only the configured arbiter can resolve disputes.') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (expectedVersion !== undefined && bounty.version !== expectedVersion) {
+      throw new BountyTransitionConflictError({
+        code: 'BOUNTY_VERSION_CONFLICT',
+        message: 'Bounty version does not match the expected version. Refresh and retry.',
+        currentVersion: bounty.version,
+        currentStatus: bounty.status,
+      });
+    }
+
+    if (bounty.status === 'released' || bounty.status === 'refunded') {
+      throw new BountyTransitionConflictError({
+        code: 'BOUNTY_STATE_CONFLICT',
+        message: 'Dispute has already been resolved.',
+        currentVersion: bounty.version,
+        currentStatus: bounty.status,
+      });
+    }
+
     if (bounty.status !== 'disputed') {
       throw new Error('Only disputed bounties can be resolved.');
     }
 
-    const configuredArbiter = process.env.ARBITER_ADDRESS?.trim();
-    if (configuredArbiter && arbiter !== configuredArbiter) {
-      throw new Error('Only the configured arbiter can resolve disputes.');
+    const decision: 'contributor' | 'maintainer' = release ? 'contributor' : 'maintainer';
+    const payee = release ? bounty.contributor : bounty.maintainer;
+    if (!payee) {
+      throw new Error('Cannot resolve dispute in favor of contributor without a contributor.');
     }
 
+    const trimmedTxHash = transactionHash?.trim() || undefined;
     const now = nowInSeconds();
     const updated: BountyRecord = {
       ...bounty,
       status: release ? 'released' : 'refunded',
       releasedAt: release ? now : bounty.releasedAt,
-      releasedTxHash: release
-        ? transactionHash?.trim() || bounty.releasedTxHash
-        : bounty.releasedTxHash,
+      releasedTxHash: release ? trimmedTxHash || bounty.releasedTxHash : bounty.releasedTxHash,
       refundedAt: release ? bounty.refundedAt : now,
-      refundedTxHash: release
-        ? bounty.refundedTxHash
-        : transactionHash?.trim() || bounty.refundedTxHash,
+      refundedTxHash: release ? bounty.refundedTxHash : trimmedTxHash || bounty.refundedTxHash,
+      disputeResolution: {
+        decision,
+        payee,
+        arbiter,
+        resolvedAt: now,
+        transactionHash: trimmedTxHash,
+      },
       version: bounty.version + 1,
       events: [
         ...bounty.events,
@@ -1841,7 +1882,11 @@ export async function resolveDisputeBounty(
           type: release ? 'released' : 'refunded',
           timestamp: now,
           actor: arbiter,
-          details: { resolution: release ? 'released' : 'refunded' },
+          details: {
+            resolution: release ? 'released' : 'refunded',
+            decision,
+            payee,
+          },
         },
       ],
     };
@@ -1856,7 +1901,9 @@ export async function resolveDisputeBounty(
         actor: arbiter,
         metadata: {
           release,
-          transactionHash: transactionHash?.trim() || undefined,
+          decision,
+          payee,
+          transactionHash: trimmedTxHash,
         },
       },
     ]);

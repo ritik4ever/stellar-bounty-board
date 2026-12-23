@@ -820,14 +820,21 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
         "type": "object",
       },
       "ResolveDisputeBountyRequest": {
+        "additionalProperties": false,
         "properties": {
           "arbiter": {
             "description": "Stellar public key of the arbiter resolving the dispute.",
             "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
             "type": "string",
           },
+          "expectedVersion": {
+            "description": "Optional version read by the client. A mismatch is rejected with 409 and the current version.",
+            "example": 3,
+            "exclusiveMinimum": 0,
+            "type": "integer",
+          },
           "release": {
-            "description": "Whether the arbiter resolves the dispute in favor of the contributor.",
+            "description": "Whether the arbiter resolves the dispute in favor of the contributor (true) or maintainer (false).",
             "example": true,
             "type": "boolean",
           },
@@ -1861,7 +1868,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/reserve": {
       "post": {
-        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Rate-limited to **10 requests per IP per minute**.",
+        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Reuse the same \`Idempotency-Key\` for retries; successful reservations and unknown outcomes are replayed instead of re-executing the transition. Retries are bounded at three execution attempts. Rate-limited to **10 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",
@@ -1870,6 +1877,15 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             "schema": {
               "example": "BNT-0001",
               "minLength": 1,
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "description": "Optional key used to replay the reservation outcome for retries.",
               "type": "string",
             },
           },
@@ -1913,6 +1929,16 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             },
             "description": "Bounty not found, not open, or request input is invalid (\`BOUNTY_RESERVE_INVALID_INPUT\`).",
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "The reserve outcome remains unknown after the bounded retry attempts.",
+          },
         },
         "summary": "Reserve a bounty",
         "tags": [
@@ -1922,6 +1948,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/resolve-dispute": {
       "post": {
+        "description": "Resolves a \`disputed\` bounty in favor of either the contributor (\`release: true\`, transitions to \`released\`) or the maintainer (\`release: false\`, transitions to \`refunded\`). Preserves one final \`disputeResolution\` decision (\`contributor\` or \`maintainer\`) and \`payee\`. Supports \`Idempotency-Key\` for safe retries without duplicating payout/refund effects and optional \`expectedVersion\` for optimistic concurrency. Conflicting resolution attempts on an already resolved dispute return \`409 Conflict\`.",
         "parameters": [
           {
             "in": "path",
@@ -1960,7 +1987,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 },
               },
             },
-            "description": "Dispute resolved.",
+            "description": "Dispute resolved with one final decision and payee.",
           },
           "400": {
             "content": {
@@ -1970,7 +1997,37 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
                 },
               },
             },
-            "description": "Bounty is not disputed or the resolution is invalid.",
+            "description": "Bounty is not disputed or request validation failed.",
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Caller is not the configured arbiter.",
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Bounty not found.",
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Dispute has already been resolved or \`expectedVersion\` no longer matches the stored bounty.",
           },
         },
         "summary": "Resolve a bounty dispute",
@@ -1981,7 +2038,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/submit": {
       "post": {
-        "description": "Transitions a \`reserved\` bounty to \`submitted\` by attaching a submission URL. The \`contributor\` field must exactly match the address that reserved the bounty. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions a \`reserved\` bounty to \`submitted\` by attaching a submission URL. The \`contributor\` field must exactly match the address that reserved the bounty. The submission URL must be an exact GitHub PR URL and belong to the bounty repository; malformed or mismatched URLs do not change bounty state. Reusing an \`Idempotency-Key\` replays the original successful submit response, while reusing it with a different body returns 422. Rate-limited to **5 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",
@@ -2304,7 +2361,33 @@ Response is cached with \`Cache-Control: public, max-age=300\` (5 min) since the
     },
     "/api/open-issues": {
       "get": {
-        "description": "Returns a curated static list of open feature requests and contribution opportunities for the Stellar Bounty Board project itself.",
+        "description": "Returns open GitHub issues for the configured repository with a 10-minute (\`max-age=600\`) cache. Preserves \`repo\`, \`issueNumber\`, pagination metadata (\`page\`, \`perPage\`, \`hasMore\`), and \`cacheStatus\` (\`hit\`, \`miss\`, \`stale\`, \`rate-limited\`). Empty issue lists return \`200\` with \`data: []\`. On GitHub 403 secondary rate limits, bounded retries are performed before serving stale cache (\`200\`) or returning \`503\` with \`Retry-After\`.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "description": "1-indexed page number (1-100, default 1).",
+              "example": 1,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "description": "Number of issues per page (1-100, default 30).",
+              "example": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2317,18 +2400,96 @@ Response is cached with \`Cache-Control: public, max-age=300\` (5 min) since the
                       },
                       "type": "array",
                     },
+                    "meta": {
+                      "properties": {
+                        "cacheStatus": {
+                          "enum": [
+                            "hit",
+                            "miss",
+                            "stale",
+                            "rate-limited",
+                          ],
+                          "type": "string",
+                        },
+                        "cacheTtlSeconds": {
+                          "type": "integer",
+                        },
+                        "hasMore": {
+                          "type": "boolean",
+                        },
+                        "page": {
+                          "type": "integer",
+                        },
+                        "perPage": {
+                          "type": "integer",
+                        },
+                        "repo": {
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "repo",
+                        "page",
+                        "perPage",
+                        "hasMore",
+                        "cacheStatus",
+                        "cacheTtlSeconds",
+                      ],
+                      "type": "object",
+                    },
                   },
                   "required": [
                     "data",
+                    "meta",
                   ],
                   "type": "object",
                 },
               },
             },
-            "description": "Array of open issues.",
+            "description": "Array of open issues with repo, issueNumber, pagination, and 10-minute cache metadata.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid or unknown query parameters or non-empty request body.",
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Local open-issues rate limit exceeded.",
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "GitHub API upstream failure with no cached fallback.",
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "GitHub API secondary rate limit exceeded after bounded retries with no cached fallback.",
           },
         },
-        "summary": "List open feature requests",
+        "summary": "List open GitHub issues",
         "tags": [
           "Open Issues",
         ],

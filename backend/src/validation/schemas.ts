@@ -229,7 +229,8 @@ export const resolveDisputeBountySchema = z
     }),
     release: z.boolean().openapi({
       example: true,
-      description: 'Whether the arbiter resolves the dispute in favor of the contributor.',
+      description:
+        'Whether the arbiter resolves the dispute in favor of the contributor (true) or maintainer (false).',
     }),
     transactionHash: z
       .string()
@@ -240,8 +241,31 @@ export const resolveDisputeBountySchema = z
         example: '0'.repeat(64),
         description: 'Optional transaction hash for the resolution payout.',
       }),
+    expectedVersion: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .openapi({
+        example: 3,
+        description:
+          'Optional version read by the client. A mismatch is rejected with 409 and the current version.',
+      }),
   })
+  .strict()
   .openapi('ResolveDisputeBountyRequest');
+
+/**
+ * Full request boundary schema for `POST /api/bounties/:id/resolve-dispute`.
+ * Validates route param, empty query string, and strict body before touching store state.
+ */
+export const resolveDisputeRequestSchema = z
+  .object({
+    params: z.object({ id: bountyIdSchema }).strict(),
+    query: z.object({}).strict(),
+    body: resolveDisputeBountySchema,
+  })
+  .strict();
 
 /**
  * Request body for single-bounty maintainer actions (release, refund, cancel).
