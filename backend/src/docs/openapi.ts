@@ -6,6 +6,7 @@ import {
   bountyAuditLogSchema,
   bountyRecordSchema,
   createBountySchema,
+  disputeBountySchema,
   errorResponseSchema,
   healthResponseSchema,
   deepHealthResponseSchema,
@@ -30,6 +31,7 @@ registry.register("BountyAuditLogRecord", bountyAuditLogSchema);
 registry.register("BountyAuditLogPagination", bountyAuditLogPaginationSchema);
 registry.register("BountyAuditLogListResponse", bountyAuditLogListResponseSchema);
 registry.register("CreateBountyRequest", createBountySchema);
+registry.register("DisputeBountyRequest", disputeBountySchema);
 registry.register("ReserveBountyRequest", reserveBountySchema);
 registry.register("ReleaseBountyRequest", releaseBountyBodySchema);
 registry.register("SubmitBountyRequest", submitBountySchema);
@@ -455,6 +457,37 @@ registry.registerPath({
     401: errorResponse("Maintainer signature is missing, invalid, or unauthorized."),
     422: errorResponse("Idempotency-Key was already used with a different request."),
     429: errorResponse("Release rate limit exceeded."),
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/bounties/{id}/dispute",
+  tags: ["Bounties"],
+  summary: "Raise a dispute for a submitted bounty",
+  description:
+    "Transitions a `submitted` bounty to `disputed`. Only the contributor recorded on the bounty " +
+    "may raise the dispute, and the request must be made on or before `deadlineAt`. The trimmed " +
+    "reason must contain 1–500 characters. A successful transition records one dispute event; " +
+    "a late or repeated request does not change bounty state.",
+  request: {
+    params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),
+    headers: z.object({
+      "x-stellar-signature": z.string().openapi({
+        description: "Freighter signature over the exact dispute request JSON.",
+      }),
+      "x-stellar-public-key": z.string().openapi({
+        description: "Assigned contributor's Stellar public key.",
+      }),
+    }),
+    body: jsonBody(disputeBountySchema),
+  },
+  responses: {
+    200: bountyDataResponse("Dispute raised successfully."),
+    400: errorResponse(
+      "Bounty not found, not submitted, contributor mismatch, dispute window expired, or input invalid."
+    ),
+    401: errorResponse("Contributor signature is missing, invalid, or unauthorized."),
   },
 });
 

@@ -2,11 +2,14 @@ import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Scale, ShieldAlert, ArrowRight } from 'lucide-react';
 import { Bounty } from './types';
 import { disputeBounty, resolveDisputeBounty } from './api';
+import type { FreighterActions } from './hooks/useFreighter';
 
 export interface DisputePanelProps {
   bounty: Bounty;
   onBountyUpdated?: (bounty: Bounty) => void;
+  contributorWalletAddress?: string;
   currentUserAddress?: string;
+  signPayload?: FreighterActions['signPayload'];
   configuredArbiterAddress?: string;
   formatTimestamp?: (timestamp?: number) => string;
 }
@@ -14,7 +17,9 @@ export interface DisputePanelProps {
 export default function DisputePanel({
   bounty,
   onBountyUpdated,
+  contributorWalletAddress = '',
   currentUserAddress = '',
+  signPayload,
   configuredArbiterAddress = '',
   formatTimestamp = (v) => (v ? new Date(v * 1000).toLocaleString() : ''),
 }: DisputePanelProps) {
@@ -39,7 +44,7 @@ export default function DisputePanel({
     return null;
   }
 
-  // Handle dispute creation by maintainer/contributor
+  // Only the assigned contributor can authorize a dispute.
   const handleRaiseDispute = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -61,16 +66,34 @@ export default function DisputePanel({
       return;
     }
 
-    // Use contributor address on the bounty, fallback to current user
-    const actorAddress = bounty.contributor || currentUserAddress || bounty.maintainer;
-    if (!actorAddress) {
-      setError('A valid contributor address is required to raise a dispute.');
+    const contributor = bounty.contributor;
+    if (!contributor) {
+      setError('A contributor must be assigned before this bounty can be disputed.');
+      return;
+    }
+    if (contributorWalletAddress !== contributor) {
+      setError('Connect the assigned contributor wallet to raise a dispute.');
+      return;
+    }
+    if (!signPayload) {
+      setError('Wallet signing is unavailable. Reconnect Freighter and try again.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const updated = await disputeBounty(bounty.id, actorAddress, trimmedReason);
+      const payload = {
+        contributor,
+        reason: trimmedReason,
+        action: 'dispute' as const,
+        bountyId: bounty.id,
+        timestamp: Math.floor(Date.now() / 1000),
+      };
+      const { signature, publicKey } = await signPayload(payload);
+      if (publicKey !== contributor) {
+        throw new Error('The connected wallet does not match the assigned contributor.');
+      }
+      const updated = await disputeBounty(bounty.id, payload, signature, publicKey);
       setSuccessMessage('Dispute has been raised successfully and sent to arbitration.');
       setReason('');
       setIsOpenFormVisible(false);
@@ -163,12 +186,12 @@ export default function DisputePanel({
         </div>
       )}
 
-      {/* Case 1: Bounty is Submitted -> Maintainer / Reviewer can raise dispute within window */}
+      {/* Case 1: The assigned contributor raises a dispute within the bounty deadline. */}
       {bounty.status === 'submitted' && (
         <div className="dispute-panel__submitted-view">
           <p className="dispute-panel__description">
-            The contributor has submitted work for review. If deliverables are contested or require
-            third-party arbitration, you can raise an on-chain dispute within the review window.
+            If the submitted work requires third-party arbitration, the assigned contributor can
+            raise a dispute before the bounty deadline.
           </p>
 
           <div className="dispute-panel__window-info">

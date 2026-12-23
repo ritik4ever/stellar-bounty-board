@@ -301,6 +301,9 @@ describe('Validation Module — schemas', () => {
     const validBody = {
       contributor: VALID_STELLAR_ADDRESS,
       reason: 'The submission was not reviewed within the agreed timeframe.',
+      action: 'dispute',
+      bountyId: 'BNT-1234',
+      timestamp: 1_700_000_000,
     };
 
     it('accepts a valid dispute request', () => {

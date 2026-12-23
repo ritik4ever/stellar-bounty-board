@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Clock, ShieldAlert, Sparkles } from 'lucide-react';
 import type { Bounty, BountyStatus } from './types';
 import { statusCopy } from './constants';
@@ -62,7 +62,31 @@ export default function MaintainerDashboard({
   onRefund,
 }: MaintainerDashboardProps) {
   const [addressInput, setAddressInput] = useState(maintainerAddress);
+  const [now, setNow] = useState(() => Date.now());
   const activeAddress = (maintainerAddress || addressInput).trim();
+  const nowSeconds = Math.floor(now / 1000);
+
+  useEffect(() => {
+    const nextReviewDeadline = bounties
+      .filter((bounty) => bounty.status === 'submitted' && bounty.deadlineAt >= nowSeconds)
+      .reduce<number | undefined>(
+        (nearest, bounty) =>
+          nearest === undefined ? bounty.deadlineAt : Math.min(nearest, bounty.deadlineAt),
+        undefined,
+      );
+
+    if (nextReviewDeadline === undefined) return;
+
+    const delay = Math.min(
+      Math.max(0, (nextReviewDeadline + 1) * 1000 - Date.now()),
+      2_147_000_000,
+    );
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      delay,
+    );
+    return () => window.clearTimeout(timer);
+  }, [bounties, nowSeconds]);
 
   // 1. Filter to bounties created by the maintainer
   const maintainerBounties = useMemo(() => {
@@ -164,18 +188,10 @@ export default function MaintainerDashboard({
                 className={`maintainer-card maintainer-card--${bounty.status} ${
                   isUrgent ? 'maintainer-card--needs-action' : ''
                 }`}
-                tabIndex={0}
-                onClick={() => onSelectBounty?.(bounty.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectBounty?.(bounty.id);
-                  }
-                }}
               >
                 <div className="maintainer-card__top">
                   <span className={`status-tag status-tag--${bounty.status}`}>
-                    {statusCopy[bounty.status] ?? bounty.status}
+                    {statusCopy[bounty.status]?.label ?? bounty.status}
                   </span>
                   {bounty.status === 'submitted' && (
                     <span className="urgency-badge urgency-badge--action">⚠️ Needs Review</span>
@@ -193,6 +209,14 @@ export default function MaintainerDashboard({
                 </h3>
                 <p className="maintainer-card__repo">{bounty.repo}</p>
 
+                {bounty.status === 'submitted' && (
+                  <p className="maintainer-card__review-deadline" role="status" aria-atomic="true">
+                    {nowSeconds > bounty.deadlineAt
+                      ? `Review deadline passed. Bounty #${bounty.issueNumber} is awaiting maintainer review.`
+                      : `Review deadline: ${new Date(bounty.deadlineAt * 1000).toLocaleString()}`}
+                  </p>
+                )}
+
                 {bounty.submissionUrl && (
                   <div className="maintainer-card__submission">
                     <strong>Submission:</strong>{' '}
@@ -200,7 +224,6 @@ export default function MaintainerDashboard({
                       href={bounty.submissionUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
                     >
                       {bounty.submissionUrl}
                     </a>
@@ -209,12 +232,13 @@ export default function MaintainerDashboard({
 
                 <div className="maintainer-card__footer">
                   <span className="maintainer-card__id">{bounty.id}</span>
-                  <div className="maintainer-card__actions" onClick={(e) => e.stopPropagation()}>
+                  <div className="maintainer-card__actions">
                     {bounty.status === 'submitted' && onRelease && (
                       <button
                         type="button"
                         className="primary-button maintainer-btn-release"
                         onClick={() => onRelease(bounty)}
+                        aria-label={`Approve and release payment for bounty #${bounty.issueNumber}: ${bounty.title}`}
                       >
                         <CheckCircle2 size={14} aria-hidden="true" />
                         Approve & Release
@@ -225,6 +249,7 @@ export default function MaintainerDashboard({
                         type="button"
                         className="ghost-button maintainer-btn-refund"
                         onClick={() => onRefund(bounty)}
+                        aria-label={`Refund escrow for bounty #${bounty.issueNumber}: ${bounty.title}`}
                       >
                         Refund Escrow
                       </button>
@@ -233,6 +258,7 @@ export default function MaintainerDashboard({
                       type="button"
                       className="secondary-button"
                       onClick={() => onSelectBounty?.(bounty.id)}
+                      aria-label={`View details for bounty #${bounty.issueNumber}: ${bounty.title}`}
                     >
                       View Details
                     </button>

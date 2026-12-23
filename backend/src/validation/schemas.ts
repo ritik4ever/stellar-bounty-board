@@ -200,7 +200,10 @@ export const submitBountySchema = z
   })
   .openapi('SubmitBountyRequest');
 
-/** Request body for a contributor disputing a bounty; `reason` is 1–500 chars after trimming. */
+/**
+ * Request body for a contributor disputing a bounty. The action fields are
+ * included in the signed payload and validated before the transition.
+ */
 export const disputeBountySchema = z
   .object({
     contributor: stellarAccountSchema.openapi({
@@ -215,6 +218,15 @@ export const disputeBountySchema = z
         example: 'The submitted solution was not reviewed within the agreed timeframe.',
         description: 'Reason for disputing the bounty (1–500 chars).',
       }),
+    action: z.literal('dispute').openapi({
+      description: 'Signed action name.',
+    }),
+    bountyId: z.string().min(1).openapi({
+      description: 'Must match the bounty ID in the request path.',
+    }),
+    timestamp: z.number().int().positive().openapi({
+      description: 'Unix timestamp in seconds included in the contributor signature.',
+    }),
   })
   .openapi('DisputeBountyRequest');
 

@@ -522,18 +522,55 @@ function App() {
       timestamp,
     };
 
+    let signed = false;
     try {
-      // Sign the payload with Freighter
       const { signature, publicKey } = await freighter.signPayload(payload);
-
-      // Send the signed request
+      signed = true;
       await releaseBountySigned(bounty.id, payload, signature, publicKey);
-      await refresh();
-      toast.success('Bounty released — payment sent!');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to release bounty.';
+      if (!signed) {
+        toast.error(message);
+        return;
+      }
+
+      let currentBounty: Bounty;
+      try {
+        currentBounty = await getBounty(bounty.id);
+      } catch (statusError) {
+        const statusMessage =
+          statusError instanceof Error ? statusError.message : 'Could not load the bounty status.';
+        toast.error(
+          `Release result is unknown. Check the bounty status before retrying. ${message} Status check failed: ${statusMessage}`
+        );
+        return;
+      }
+
+      if (currentBounty.status === 'released') {
+        try {
+          await refresh();
+        } catch (refreshError) {
+          const refreshMessage =
+            refreshError instanceof Error ? refreshError.message : 'Could not refresh the bounty list.';
+          toast.error(`Release was confirmed, but the bounty list could not be refreshed: ${refreshMessage}`);
+          return;
+        }
+        toast.success('Bounty release confirmed after an interrupted response.');
+        return;
+      }
+
       toast.error(message);
+      return;
     }
+
+    try {
+      await refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not refresh the bounty list.';
+      toast.error(`Bounty was released, but the bounty list could not be refreshed: ${message}`);
+      return;
+    }
+    toast.success('Bounty released — payment sent!');
   }
 
   async function handleRefund(bounty: Bounty) {
@@ -667,7 +704,7 @@ function App() {
         type="button"
         className={action.action === 'refund' ? 'ghost-button' : 'secondary-button'}
         title={action.title}
-        aria-label={`${action.label}: ${action.title}`}
+        aria-label={`${action.label} bounty #${bounty.issueNumber}: ${bounty.title}. ${action.title}`}
         data-testid={`action-button-${action.action}`}
         onClick={onClick}
       >
@@ -784,6 +821,8 @@ function App() {
             renderActionButton={renderActionButton}
             formatTimestamp={formatTimestamp}
             bounties={bounties}
+            contributorWalletAddress={freighter.publicKey ?? ''}
+            signPayload={freighter.signPayload}
             onBountyUpdated={(updated) => {
               setDetailBounty(updated);
               void refresh();
@@ -1015,7 +1054,7 @@ function App() {
             bounties={bounties}
             maintainerAddress={freighter.publicKey || ''}
             loading={loading}
-            onSelectBounty={(id) => setDetailId(id)}
+            onSelectBounty={(id) => navigate(`/bounties/${encodeURIComponent(id)}`)}
             onRelease={(b) => void handleRelease(b)}
             onRefund={(b) => void handleRefund(b)}
           />
