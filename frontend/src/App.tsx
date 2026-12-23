@@ -238,6 +238,7 @@ function App() {
   const [submissionModalSubmitting, setSubmissionModalSubmitting] = useState(false);
   const [submissionModalError, setSubmissionModalError] = useState<string | null>(null);
   const submissionReturnFocusRef = useRef<HTMLElement | null>(null);
+  const submissionInFlightRef = useRef(false);
 
   // #829 — maintainer bulk-actions (multi-select release/refund)
   const [selectedBountyIds, setSelectedBountyIds] = useState<string[]>([]);
@@ -286,6 +287,7 @@ function App() {
         ),
         listOpenIssues(signal),
       ]);
+      if (signal?.aborted) return;
       setBounties(bountyData.data);
       setTotalBounties(bountyData.total);
       setHasMoreBounties(bountyData.hasMore);
@@ -486,7 +488,8 @@ function App() {
   }
 
   async function handleSubmissionConfirm(data: SubmissionFormData) {
-    if (!submissionModalBounty) return;
+    if (!submissionModalBounty || submissionInFlightRef.current) return;
+    submissionInFlightRef.current = true;
     setSubmissionModalSubmitting(true);
     setSubmissionModalError(null);
     setSubmissionModalData(data);
@@ -504,6 +507,7 @@ function App() {
     } catch (err) {
       setSubmissionModalError(err instanceof Error ? err.message : 'Submission failed.');
     } finally {
+      submissionInFlightRef.current = false;
       setSubmissionModalSubmitting(false);
     }
   }
