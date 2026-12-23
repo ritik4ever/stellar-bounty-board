@@ -1322,7 +1322,7 @@ export async function releaseBounty(
  * Refunds the bounty funds back to the maintainer.
  *
  * Acquires a file lock during execution. The bounty cannot be refunded if it is already
- * finalized ("released" or "refunded") or if it has active submissions that need review.
+ * finalized ("released" or "refunded"), disputed, or if it has active submissions that need review.
  *
  * @param {string} id - The unique ID of the bounty.
  * @param {string} maintainer - The Stellar address of the maintainer requesting the refund.
@@ -1333,8 +1333,8 @@ export async function releaseBounty(
  * @throws {BountyTransitionConflictError} If `expectedVersion` no longer matches.
  * @throws {Error} If the bounty is not found.
  * @throws {Error} If the maintainer address does not match the maintainer of the bounty.
- * @throws {Error} If the bounty is already finalized ("released" or "refunded").
- * @throws {Error} If the bounty is in the "submitted" status and has not been reviewed.
+ * @throws {Error} If the bounty is already finalized ("released" or "refunded"), disputed,
+ *   or in "submitted" status and has not been reviewed.
  */
 export async function refundBounty(
   id: string,
@@ -1373,6 +1373,8 @@ export async function refundBounty(
       const blockedReason =
         bounty.status === 'released' || bounty.status === 'refunded'
           ? 'This bounty is already finalized.'
+          : bounty.status === 'disputed'
+            ? 'Disputed bounties must be resolved before refund.'
           : bounty.status === 'submitted'
             ? 'Submitted bounties must be reviewed before refund.'
             : undefined;
