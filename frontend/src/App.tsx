@@ -36,8 +36,14 @@ import {
 } from './api';
 import { useFreighter } from './hooks/useFreighter';
 import FreighterConnectButton from './components/FreighterConnectButton';
-import { statusCopy, actionCopy, readInitialFilters, buildFilterQueryParams } from './constants';
-import { debounce, formatCurrencyInput, parseCurrencyInput } from './utils';
+import {
+  statusCopy,
+  actionCopy,
+  readInitialFilters,
+  buildFilterQueryParams,
+  sortOptions,
+} from './constants';
+import { debounce, formatCurrencyInput, parseCurrencyInput, type SortOption } from './utils';
 import { type Bounty, type BountyStatus, type CreateBountyPayload, type OpenIssue } from './types';
 
 import BountyCard from './BountyCard';
@@ -162,6 +168,16 @@ function App() {
   const [, setIssues] = useState<OpenIssue[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [staleRequestNotice, setStaleRequestNotice] = useState(false);
+  const latestRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [isExporting, setIsExporting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showShortcutsOverlay, setShowShortcutsOverlay] = useState(false);
@@ -251,7 +267,10 @@ function App() {
   }, []);
 
   const refresh = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silentStale = false): Promise<boolean> => {
+      const requestId = latestRequestRef.current + 1;
+      latestRequestRef.current = requestId;
+      const isStale = () => signal?.aborted || requestId !== latestRequestRef.current;
       const repoRouteMatch = pathname.match(/^\/repo\/([^/]+)\/([^/]+)$/);
       const effectiveRepo = repoRouteMatch
         ? `${decodeURIComponent(repoRouteMatch[1] ?? '')}/${decodeURIComponent(repoRouteMatch[2] ?? '')}`
@@ -261,28 +280,42 @@ function App() {
         : sortOption.startsWith('deadline-')
           ? 'deadline'
           : 'createdAt';
-      const [bountyData, issueData] = await Promise.all([
-        listBounties(
-          {
-            page,
-            limit: BOUNTIES_PER_PAGE,
-            q: debouncedSearchQuery.trim() || undefined,
-            repo: effectiveRepo || undefined,
-            minReward: minReward || undefined,
-            maxReward: maxReward || undefined,
-            status: statusFilter === 'all' ? undefined : statusFilter,
-            tokenSymbol: tokenFilter || undefined,
-            sort: apiSort,
-            order: sortDirection,
-          },
-          signal
-        ),
-        listOpenIssues(signal),
-      ]);
-      setBounties(bountyData.data);
-      setTotalBounties(bountyData.total);
-      setHasMoreBounties(bountyData.hasMore);
-      setIssues(issueData);
+      try {
+        const [bountyData, issueData] = await Promise.all([
+          listBounties(
+            {
+              page,
+              limit: BOUNTIES_PER_PAGE,
+              q: debouncedSearchQuery.trim() || undefined,
+              repo: effectiveRepo || undefined,
+              minReward: minReward || undefined,
+              maxReward: maxReward || undefined,
+              status: statusFilter === 'all' ? undefined : statusFilter,
+              tokenSymbol: tokenFilter || undefined,
+              sort: apiSort,
+              order: sortDirection,
+            },
+            signal
+          ),
+          listOpenIssues(signal),
+        ]);
+        if (isStale()) {
+          if (!silentStale && mountedRef.current) setStaleRequestNotice(true);
+          return false;
+        }
+        setBounties(bountyData.data);
+        setTotalBounties(bountyData.total);
+        setHasMoreBounties(bountyData.hasMore);
+        setIssues(issueData);
+        setStaleRequestNotice(false);
+        return true;
+      } catch (err) {
+        if (isStale()) {
+          if (!silentStale && mountedRef.current) setStaleRequestNotice(true);
+          return false;
+        }
+        throw err;
+      }
     },
     [
       page,
@@ -304,8 +337,8 @@ function App() {
 
     async function bootstrap() {
       try {
-        await refresh(signal);
-        if (!signal.aborted) setError(null);
+        const applied = await refresh(signal);
+        if (applied && !signal.aborted) setError(null);
       } catch (err) {
         if (signal.aborted) return;
         console.error('Failed to load project data:', err);
@@ -323,7 +356,7 @@ function App() {
 
     const timer = window.setInterval(() => {
       const pollController = new AbortController();
-      void refresh(pollController.signal).catch(() => {});
+      void refresh(pollController.signal, true).catch(() => {});
     }, 7000);
 
     return () => {
@@ -334,6 +367,7 @@ function App() {
 
   const handleRetry = useCallback(() => {
     setError(null);
+    setStaleRequestNotice(false);
     setLoading(true);
     void refresh()
       .catch((err) => {
@@ -749,11 +783,27 @@ function App() {
     maxReward !== '' ||
     repoFilter !== '';
 
+  const activeStatusLabel =
+    statusFilter === 'all' ? 'All statuses' : (statusCopy[statusFilter]?.label ?? statusFilter);
+  const activeSortLabel =
+    sortOptions.find((option) => option.value === sortOption)?.label ?? sortOption;
+  const trimmedQuery = debouncedSearchQuery.trim();
+  const filterStateSummary = `Status: ${activeStatusLabel} | Sort: ${activeSortLabel} | Query: ${
+    trimmedQuery ? `"${trimmedQuery}"` : 'None'
+  }`;
+  const acceptedFilterValues = `Accepted statuses: ${Object.values(statusCopy)
+    .map((status) => status.label)
+    .join(', ')}. Accepted sorts: ${sortOptions
+    .map((option) => option.label)
+    .join(', ')}.`;
+  const totalPages = Math.max(1, Math.ceil(totalBounties / BOUNTIES_PER_PAGE));
+  const isFinalPage = !hasMoreBounties || page >= totalPages;
+
   const { emptyStateHeading, emptyStateMessage } = useMemo(() => {
     if (debouncedSearchQuery.trim()) {
       return {
         emptyStateHeading: `No results for "${debouncedSearchQuery.trim()}"`,
-        emptyStateMessage: 'Try a different search term or clear filters.',
+        emptyStateMessage: 'No bounties match the current filters. Try a different search term or clear filters.',
       };
     }
     if (minReward !== '' || maxReward !== '') {
@@ -1123,6 +1173,30 @@ function App() {
                     }}
                   />
                 </div>
+                <div className="board-sort" data-testid="board-sort-control">
+                  <label className="board-sort__label" htmlFor="board-sort-select">
+                    Sort
+                  </label>
+                  <select
+                    id="board-sort-select"
+                    aria-label="Sort bounties"
+                    value={sortOption}
+                    onChange={(e) => {
+                      const nextOption = sortOptions.find(
+                        (option) => option.value === e.target.value
+                      );
+                      setPage(1);
+                      setSortOption(e.target.value as SortOption);
+                      if (nextOption) setSortDirection(nextOption.direction);
+                    }}
+                  >
+                    {sortOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div className="filter-chips">
                   {contributorStatuses.map((status) => (
                     <button
@@ -1245,7 +1319,48 @@ function App() {
                     </button>
                   )}
                 </div>
+
+                <div
+                  className="board-filters__summary"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="board-filters-summary"
+                >
+                  <span data-testid="filters-status">Status: {activeStatusLabel}</span>
+                  <span data-testid="filters-sort">Sort: {activeSortLabel}</span>
+                  <span data-testid="filters-query">
+                    Query: {trimmedQuery ? `"${trimmedQuery}"` : 'None'}
+                  </span>
+                  <span data-testid="filters-visible-count">
+                    Visible: {filteredBounties.length} of {totalBounties} bounties
+                  </span>
+                </div>
+                <p className="board-filters__hint" data-testid="board-filters-hint">
+                  {acceptedFilterValues}
+                </p>
               </div>
+
+              {staleRequestNotice && !loading && !error && (
+                <div
+                  className="stale-request-notice"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="stale-request-notice"
+                >
+                  <p>
+                    An older result arrived after your filters changed and was ignored. Your
+                    current filters are unchanged.
+                  </p>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={handleRetry}
+                    data-testid="stale-retry-button"
+                  >
+                    Reload current filters
+                  </button>
+                </div>
+              )}
 
               {loading ? (
                 <div className="board-grid">
@@ -1301,6 +1416,7 @@ function App() {
                   heading={emptyStateHeading}
                   message={emptyStateMessage}
                   hasFilters={hasActiveFilters}
+                  details={`${filterStateSummary}. ${acceptedFilterValues}`}
                   data-testid="empty-state"
                   onClearFilters={() => {
                     setSearchQuery('');
@@ -1323,6 +1439,13 @@ function App() {
                   Page {page} of {Math.max(1, Math.ceil(totalBounties / BOUNTIES_PER_PAGE))} ·{' '}
                   {totalBounties} bounties
                 </span>
+                {isFinalPage && hasActiveFilters && (
+                  <span data-testid="pagination-boundary">
+                    Final page of filtered results - {filteredBounties.length} visible of{' '}
+                    {totalBounties} matching bounties ({filterStateSummary}). Adjust filters or
+                    clear them to see more.
+                  </span>
+                )}
                 <button
                   type="button"
                   aria-label="Next page"
