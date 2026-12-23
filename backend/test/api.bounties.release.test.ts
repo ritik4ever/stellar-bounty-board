@@ -106,6 +106,27 @@ describe('POST /api/bounties/:id/release', () => {
     expect(persisted.events.filter((event) => event.type === 'released')).toHaveLength(1);
   });
 
+  it('does not create a second release when the same release is retried with a key', async () => {
+    const body = { maintainer: MAINTAINER, transactionHash: 'b'.repeat(64) };
+
+    const first = await request(app)
+      .post(`/api/bounties/${bountyId}/release`)
+      .set('Idempotency-Key', 'release-retry-after-commit')
+      .send(body)
+      .expect(200);
+    const retry = await request(app)
+      .post(`/api/bounties/${bountyId}/release`)
+      .set('Idempotency-Key', 'release-retry-after-commit')
+      .send(body)
+      .expect(200);
+
+    expect(retry.body).toEqual(first.body);
+
+    const [persisted] = JSON.parse(fs.readFileSync(storeFile, 'utf8')) as BountyRecord[];
+    expect(persisted.status).toBe('released');
+    expect(persisted.events.filter((event) => event.type === 'released')).toHaveLength(1);
+  });
+
   it('rejects invalid input and a client-supplied payout recipient with 400', async () => {
     const invalidRequests = [
       {
