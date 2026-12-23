@@ -76,13 +76,5 @@ function MyComponent() {
 }
 ```
 
-## Maintainer Review & Dispute Resolution UX
 
-- **Maintainer review summary & recovery** (`src/BountyDetailPage.tsx`, `src/App.tsx`):
-  - Submitted bounties display review eligibility (including at-deadline state), payout amount, and payout status beside the review action controls.
-  - In-flight release/refund actions disable duplicate submissions while pending. If a signed release/refund returns an unknown result or fails after wallet signature, a recovery alert with a **Refresh status** control is displayed so maintainers can confirm settlement before retrying.
-- **Dispute resolution boundary states** (`src/DisputePanel.tsx`):
-  - Disputed bounties display the current resolution boundary state, authorized arbiter key, accepted input formats, and escrow destinations for both **Release to Contributor** and **Refund to Maintainer** before acting.
-- **Narrow-width & zoom support** (`src/index.css`):
-  - Both maintainer review controls and the dispute resolution panel wrap long Stellar addresses, stack action buttons at narrow viewports (`<= 480px`), and preserve `44px` minimum touch targets at `320px` width and `200%` text zoom.
 

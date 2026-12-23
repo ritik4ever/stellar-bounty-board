@@ -3861,8 +3861,38 @@ select {
   background-color: var(--primary, #0d4736);
 }
 
-.toggle-switch input:focus + .slider {
-  box-shadow: 0 0 1px var(--primary, #0d4736);
+.toggle-switch input:focus + .slider,
+.toggle-switch input:focus-visible + .slider {
+  outline: 2px solid var(--primary, #0d4736);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(13, 71, 54, 0.25);
+}
+
+.notification-summary-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.notification-summary-list dt {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary, #6b7280);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.notification-summary-list dd {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  word-break: break-all;
+}
+
+.field-error {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  color: var(--danger, #b91c1c);
 }
 
 .toggle-switch input:checked + .slider:before {
