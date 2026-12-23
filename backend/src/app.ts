@@ -1567,15 +1567,79 @@ app.post(
     next();
   },
   async (req: Request, res: Response) => {
+    const rawKey = req.headers['idempotency-key'];
+    const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
     try {
-      const bounty = await releaseBounty(
-        parseId(req.params.id),
-        req.body.maintainer,
-        req.body.transactionHash
+      const id = parseId(req.params.id);
+      const rawRequestId = req.headers['x-request-id'];
+      const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
+      const rawDeliveryId = req.headers['x-github-delivery'];
+      const deliveryRef = (Array.isArray(rawDeliveryId) ? rawDeliveryId[0] : rawDeliveryId)?.trim();
+      const eventRef = key || requestId || (typeof req.id === 'string' ? req.id : undefined);
+
+      const execute = async () => ({
+        status: 200,
+        body: {
+          data: await releaseBounty(
+            id,
+            req.body.maintainer,
+            req.body.transactionHash,
+            0,
+            { eventRef, deliveryRef }
+          ),
+        },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      const { result, replayed } = await runIdempotent(
+        `release:${id}:${key}`,
+        JSON.stringify([req.body.maintainer, req.body.transactionHash ?? null]),
+        execute
       );
 
-      res.json({ data: bounty });
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
+      if (error instanceof IdempotencyOutcomeUnknownError) {
+        res.status(503).json({
+          error: 'OUTCOME_UNKNOWN',
+          message: 'The release operation outcome could not be confirmed after 3 attempts.',
+          requestId: req.requestId,
+        });
+        return;
+      }
+
+      // A timeout can occur after the transition was durably persisted.
+      // Recover by the exact persisted payout instead of retrying the effect.
+      if (key) {
+        try {
+          const persisted = listBounties().find((bounty) => bounty.id === parseId(req.params.id));
+          if (
+            persisted?.status === 'released' &&
+            persisted.maintainer === req.body.maintainer &&
+            (!req.body.transactionHash ||
+              !persisted.releasedTxHash ||
+              persisted.releasedTxHash === req.body.transactionHash)
+          ) {
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(200).json({ data: persisted });
+            return;
+          }
+        } catch {
+          // Preserve the original error when outcome recovery cannot read the store.
+        }
+      }
       sendError(res, req, error);
     }
   }
@@ -1610,27 +1674,81 @@ app.post(
     next();
   },
   async (req: Request, res: Response) => {
+    const rawKey = req.headers['idempotency-key'];
+    const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
     try {
-      const rawKey = req.headers['idempotency-key'];
-      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
       const rawRequestId = req.headers['x-request-id'];
       const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
       const rawDeliveryId = req.headers['x-github-delivery'];
       const deliveryRef = (Array.isArray(rawDeliveryId) ? rawDeliveryId[0] : rawDeliveryId)?.trim();
       const eventRef = key || requestId || (typeof req.id === 'string' ? req.id : undefined);
 
-      const bounty = await refundBounty(
-        parseId(req.params.id),
-        req.body.maintainer,
-        req.body.transactionHash,
-        req.body.expectedVersion,
-        {
-          eventRef,
-          deliveryRef,
-        }
+      const id = parseId(req.params.id);
+      const execute = async () => ({
+        status: 200,
+        body: {
+          data: await refundBounty(
+            id,
+            req.body.maintainer,
+            req.body.transactionHash,
+            req.body.expectedVersion,
+            { eventRef, deliveryRef }
+          ),
+        },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      const { result, replayed } = await runIdempotent(
+        `refund:${id}:${key}`,
+        JSON.stringify([
+          req.body.maintainer,
+          req.body.transactionHash ?? null,
+          req.body.expectedVersion ?? null,
+        ]),
+        execute
       );
-      res.json({ data: bounty });
+
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
+      if (error instanceof IdempotencyOutcomeUnknownError) {
+        res.status(503).json({
+          error: 'OUTCOME_UNKNOWN',
+          message: 'The refund operation outcome could not be confirmed after 3 attempts.',
+          requestId: req.requestId,
+        });
+        return;
+      }
+
+      if (key) {
+        try {
+          const persisted = listBounties().find((bounty) => bounty.id === parseId(req.params.id));
+          if (
+            persisted?.status === 'refunded' &&
+            persisted.maintainer === req.body.maintainer &&
+            (!req.body.transactionHash ||
+              !persisted.refundedTxHash ||
+              persisted.refundedTxHash === req.body.transactionHash)
+          ) {
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(200).json({ data: persisted });
+            return;
+          }
+        } catch {
+          // Preserve the original error when outcome recovery cannot read the store.
+        }
+      }
       sendError(res, req, error);
     }
   }
