@@ -73,6 +73,18 @@ amount, token, and deadline cannot be changed without invalidating the
 signature. Creation authentication runs before idempotency replay, and a
 replay is limited to the same signer and identical validated request body.
 
+### Notification preference authority
+
+Notification preference mutations (`POST /api/notifications/opt-in` and both
+`PUT /api/notification-preferences` routes) require the same
+`x-stellar-public-key` and `x-stellar-signature` headers. The signer's public
+key must equal the address whose preference is being changed; preferences are
+per-address, so repository identity and role do not apply. The signature covers
+the raw JSON request body, and a path address must match any body address.
+Other signers receive `403`, invalid or tampered signatures receive `401`, and
+unknown bounty or payout fields are rejected with `400`. See
+[notification-preferences-api.md](notification-preferences-api.md).
+
 ### Test Mode Enforcement
 
 In standard unit tests (`NODE_ENV === "test"`), signature checks can be bypassed for convenience.

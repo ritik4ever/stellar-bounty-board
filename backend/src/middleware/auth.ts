@@ -1,6 +1,7 @@
 import type { Request, RequestHandler } from 'express';
 import { Keypair } from '@stellar/stellar-sdk';
 import { listBounties } from '../services/bountyStore';
+import { traceNotificationPreferenceRejected } from '../services/notificationPreferenceTrace';
 
 const HEADER_SIGNATURE = 'x-stellar-signature';
 const HEADER_PUBLIC_KEY = 'x-stellar-public-key';
@@ -187,6 +188,87 @@ export function createBountyCreationSignatureMiddleware(): RequestHandler {
         .json({
           error: 'Invalid Stellar signature. Signer public key must match maintainer address.',
         });
+      return;
+    }
+
+    req.signerPublicKey = publicKeyHeader;
+    next();
+  };
+}
+
+/**
+ * Authenticates Notification preference mutations with a Stellar / Freighter
+ * signature from the address whose preference is being changed.
+ *
+ * Notification preferences are keyed only by address, so the signed caller must
+ * equal that address. Repository identity and role do not apply to per-address
+ * preferences; a valid signature from any other key is rejected for every bounty
+ * and preference scope.
+ *
+ * Checks, in order, responding with JSON on the first failure:
+ *  1. In `NODE_ENV === "test"`, skipped unless `STELLAR_AUTH_ENFORCED === "true"`.
+ *  2. `x-stellar-signature` and `x-stellar-public-key` headers are present (401).
+ *  3. The target address from `req.params.address` or `req.body.address` exists,
+ *     and a path address matches a supplied body address (400).
+ *  4. The signer public key equals the target address (403).
+ *  5. The signature verifies over the raw request body (401).
+ *
+ * On success sets `req.signerPublicKey`. Rejections are logged with a redacted
+ * request reference and without signature or contact details.
+ */
+export function createNotificationPreferenceAuthMiddleware(): RequestHandler {
+  return (req, res, next) => {
+    if (process.env.NODE_ENV === 'test' && process.env.STELLAR_AUTH_ENFORCED !== 'true') {
+      next();
+      return;
+    }
+
+    const operation = `${req.method} ${req.route?.path ?? req.path}`;
+    const reject = (statusCode: number, reason: string, message: string) => {
+      traceNotificationPreferenceRejected({
+        requestId: req.requestId,
+        operation,
+        statusCode,
+        reason,
+        address: req.params?.address ?? req.body?.address,
+      });
+      res.status(statusCode).json({ error: message, requestId: req.requestId });
+    };
+
+    const signatureHeader = normalizeHeaderValue(req.header(HEADER_SIGNATURE))?.trim();
+    const publicKeyHeader = normalizeHeaderValue(req.header(HEADER_PUBLIC_KEY))?.trim();
+
+    if (!signatureHeader) {
+      reject(401, 'missing_signature_header', `Missing ${HEADER_SIGNATURE} header.`);
+      return;
+    }
+    if (!publicKeyHeader) {
+      reject(401, 'missing_public_key_header', `Missing ${HEADER_PUBLIC_KEY} header.`);
+      return;
+    }
+
+    const rawParam = req.params?.address;
+    const pathAddress = (Array.isArray(rawParam) ? rawParam[0] : rawParam)?.trim();
+    const bodyAddress =
+      typeof req.body?.address === 'string' ? req.body.address.trim() : undefined;
+    const targetAddress = pathAddress || bodyAddress;
+
+    if (!targetAddress) {
+      reject(400, 'missing_address', 'address is required.');
+      return;
+    }
+    if (pathAddress && bodyAddress && pathAddress !== bodyAddress) {
+      reject(400, 'address_mismatch', 'Body address must match the request path address.');
+      return;
+    }
+    if (publicKeyHeader !== targetAddress) {
+      reject(403, 'signer_address_mismatch', 'Signer public key does not match the preference address.');
+      return;
+    }
+
+    const payload = getRequestPayload(req);
+    if (!verifyStellarSignature(publicKeyHeader, payload, signatureHeader)) {
+      reject(401, 'invalid_signature', 'Invalid Stellar signature.');
       return;
     }
 

@@ -19,6 +19,10 @@ import {
   submitBountySchema,
   updateNotesSchema,
 } from '../validation/schemas';
+import {
+  notificationOptInBodySchema,
+  notificationPreferencesBodySchema,
+} from '../validation/notification';
 
 const registry = new OpenAPIRegistry();
 
@@ -40,6 +44,8 @@ registry.register("ErrorResponse", errorResponseSchema);
 registry.register("OpenIssue", openIssueSchema);
 registry.register("HealthResponse", healthResponseSchema);
 registry.register("DeepHealthResponse", deepHealthResponseSchema);
+registry.register("NotificationOptInRequest", notificationOptInBodySchema);
+registry.register("NotificationPreferencesRequest", notificationPreferencesBodySchema);
 
 // ---------------------------------------------------------------------------
 // Reusable inline helpers
@@ -710,6 +716,205 @@ registry.registerPath({
   responses: {
     200: jsonResponse("Paginated list of audit logs", bountyAuditLogListResponseSchema),
     401: errorResponse("Invalid or missing x-admin-api-key header"),
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Notification preference API
+// ---------------------------------------------------------------------------
+
+const notificationChannelChoiceSchema = z.object({
+  email: z.boolean(),
+  webhook: z.boolean(),
+  push: z.boolean(),
+});
+
+const notificationPreferenceSchema = z.object({
+  address: z.string(),
+  optIn: z.boolean(),
+  email: z.string().optional(),
+  webhookUrl: z.string().optional(),
+  channels: notificationChannelChoiceSchema.optional(),
+  events: z.record(z.boolean()).optional(),
+  updatedAt: z.number().optional(),
+});
+
+const notificationPreferenceResponseSchema = z.object({
+  address: z.string(),
+  optedIn: z.boolean(),
+  channels: notificationChannelChoiceSchema,
+  events: z.record(z.boolean()),
+  preference: notificationPreferenceSchema.nullable(),
+  supportedTransitions: z.array(z.string()),
+});
+
+registry.register("NotificationChannelChoice", notificationChannelChoiceSchema);
+registry.register("NotificationPreference", notificationPreferenceSchema);
+registry.register("NotificationPreferenceResponse", notificationPreferenceResponseSchema);
+
+const notificationAuthHeaders = z.object({
+  "x-stellar-public-key": z.string().openapi({
+    description:
+      "Address whose notification preference is being changed. Must match the path or body address.",
+  }),
+  "x-stellar-signature": z.string().openapi({
+    description:
+      "Signature over the raw JSON request body from the address whose preference is being changed.",
+  }),
+});
+
+const notificationPreferenceDataResponse = (description: string) =>
+  jsonResponse(description, z.object({ data: notificationPreferenceResponseSchema }));
+
+const addressParam = {
+  name: "address",
+  in: "path" as const,
+  required: true,
+  description: "Notification address (trimmed, non-empty, max 254 characters).",
+  schema: { type: "string" as const, example: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF" },
+};
+
+registry.registerPath({
+  method: "post",
+  path: "/api/notifications/opt-in",
+  tags: ["Notifications"],
+  summary: "Set notification opt-in preference",
+  description:
+    "Creates or replaces the notification preference for an address. Repeating the same address is an idempotent upsert " +
+    "(HTTP 200) and omitting stored contact fields preserves them. `optIn` must be a boolean; `email` must be a valid " +
+    "email address; `webhookUrl` must be an https URL. Unknown fields are rejected with HTTP 400.",
+  request: {
+    headers: notificationAuthHeaders,
+    body: jsonBody(notificationOptInBodySchema),
+  },
+  responses: {
+    200: jsonResponse("Stored preference.", z.object({ data: notificationPreferenceSchema })),
+    400: errorResponse("Invalid address, optIn, or contact field."),
+    401: errorResponse("Missing or invalid Stellar signature."),
+    403: errorResponse("Signer public key does not match the preference address."),
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/notifications/opt-in/{address}",
+  tags: ["Notifications"],
+  summary: "Get notification opt-in preference",
+  description:
+    "Returns the stored opt-in state and preference for an address. Addresses are trimmed before lookup; an invalid " +
+    "address returns HTTP 400.",
+  request: { params: z.object({ address: z.string().openapi(addressParam.schema) }) },
+  responses: {
+    200: jsonResponse(
+      "Stored opt-in preference.",
+      z.object({
+        data: z.object({
+          address: z.string(),
+          optedIn: z.boolean(),
+          preference: notificationPreferenceSchema.nullable(),
+          supportedTransitions: z.array(z.string()),
+        }),
+      })
+    ),
+    400: errorResponse("Invalid address."),
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/notification-preferences/{address}",
+  tags: ["Notifications"],
+  summary: "Get stored notification preferences",
+  description:
+    "Returns the stored address, opt-in state, channel choice, event choices, and supported transitions. The response " +
+    "preserves the stored channel choice and address after repeated toggles.",
+  request: { params: z.object({ address: z.string().openapi(addressParam.schema) }) },
+  responses: {
+    200: notificationPreferenceDataResponse("Stored notification preferences."),
+    400: errorResponse("Invalid address."),
+  },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/notification-preferences/{address}",
+  tags: ["Notifications"],
+  summary: "Update notification preferences",
+  description:
+    "Updates the preference for the path address. If `address` is also present in the body it must match the path " +
+    "(HTTP 400 otherwise). `optIn` defaults to true when omitted; a body address cannot target another address. " +
+    "Omitted contact fields and channel choices stay stored. Requires a signed caller whose public key matches the address.",
+  request: {
+    headers: notificationAuthHeaders,
+    params: z.object({ address: z.string().openapi(addressParam.schema) }),
+    body: jsonBody(notificationPreferencesBodySchema),
+  },
+  responses: {
+    200: notificationPreferenceDataResponse("Updated notification preferences."),
+    400: errorResponse("Invalid address, optIn, contact field, channel choice, or event map."),
+    401: errorResponse("Missing or invalid Stellar signature."),
+    403: errorResponse("Signer public key does not match the preference address."),
+  },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/notification-preferences",
+  tags: ["Notifications"],
+  summary: "Update notification preferences by body address",
+  description:
+    "Same validation, authorization, and response as PUT /api/notification-preferences/{address}, with `address` supplied " +
+    "in the request body.",
+  request: {
+    headers: notificationAuthHeaders,
+    body: jsonBody(notificationPreferencesBodySchema),
+  },
+  responses: {
+    200: notificationPreferenceDataResponse("Updated notification preferences."),
+    400: errorResponse("Invalid or missing address, optIn, contact field, channel choice, or event map."),
+    401: errorResponse("Missing or invalid Stellar signature."),
+    403: errorResponse("Signer public key does not match the preference address."),
+  },
+});
+
+const pushSubscriptionSchema = z.object({
+  endpoint: z.string().openapi({ example: "https://push.example.test/subscription" }),
+  keys: z.object({ p256dh: z.string(), auth: z.string() }),
+  createdAt: z.number(),
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/notification-preferences/push",
+  tags: ["Notifications"],
+  summary: "Register browser push subscription",
+  description: "Registers or refreshes an https browser push endpoint. Re-subscribing with the same endpoint is idempotent.",
+  request: {
+    body: jsonBody(
+      z.object({
+        endpoint: z.string(),
+        keys: z.object({ p256dh: z.string(), auth: z.string() }),
+      })
+    ),
+  },
+  responses: {
+    201: jsonResponse("Stored push subscription.", z.object({ data: pushSubscriptionSchema })),
+    400: errorResponse("Invalid endpoint or keys."),
+  },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/notification-preferences/push",
+  tags: ["Notifications"],
+  summary: "Remove browser push subscription",
+  description: "Removes a browser push subscription by https endpoint.",
+  request: {
+    body: jsonBody(z.object({ endpoint: z.string() })),
+  },
+  responses: {
+    200: jsonResponse("Removal result.", z.object({ data: z.object({ removed: z.boolean() }) })),
+    400: errorResponse("Invalid endpoint."),
   },
 });
 

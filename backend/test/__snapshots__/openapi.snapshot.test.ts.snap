@@ -656,6 +656,249 @@ exports[`OpenAPI spec snapshot test > generated OpenAPI spec matches snapshot 1`
         ],
         "type": "object",
       },
+      "NotificationChannelChoice": {
+        "properties": {
+          "email": {
+            "type": "boolean",
+          },
+          "push": {
+            "type": "boolean",
+          },
+          "webhook": {
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "email",
+          "webhook",
+          "push",
+        ],
+        "type": "object",
+      },
+      "NotificationOptInRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "maxLength": 254,
+            "minLength": 1,
+            "type": "string",
+          },
+          "email": {
+            "maxLength": 254,
+            "type": "string",
+          },
+          "optIn": {
+            "type": "boolean",
+          },
+          "webhookUrl": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "required": [
+          "address",
+          "optIn",
+        ],
+        "type": "object",
+      },
+      "NotificationPreference": {
+        "properties": {
+          "address": {
+            "type": "string",
+          },
+          "channels": {
+            "properties": {
+              "email": {
+                "type": "boolean",
+              },
+              "push": {
+                "type": "boolean",
+              },
+              "webhook": {
+                "type": "boolean",
+              },
+            },
+            "required": [
+              "email",
+              "webhook",
+              "push",
+            ],
+            "type": "object",
+          },
+          "email": {
+            "type": "string",
+          },
+          "events": {
+            "additionalProperties": {
+              "type": "boolean",
+            },
+            "type": "object",
+          },
+          "optIn": {
+            "type": "boolean",
+          },
+          "updatedAt": {
+            "type": "number",
+          },
+          "webhookUrl": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "address",
+          "optIn",
+        ],
+        "type": "object",
+      },
+      "NotificationPreferenceResponse": {
+        "properties": {
+          "address": {
+            "type": "string",
+          },
+          "channels": {
+            "properties": {
+              "email": {
+                "type": "boolean",
+              },
+              "push": {
+                "type": "boolean",
+              },
+              "webhook": {
+                "type": "boolean",
+              },
+            },
+            "required": [
+              "email",
+              "webhook",
+              "push",
+            ],
+            "type": "object",
+          },
+          "events": {
+            "additionalProperties": {
+              "type": "boolean",
+            },
+            "type": "object",
+          },
+          "optedIn": {
+            "type": "boolean",
+          },
+          "preference": {
+            "properties": {
+              "address": {
+                "type": "string",
+              },
+              "channels": {
+                "properties": {
+                  "email": {
+                    "type": "boolean",
+                  },
+                  "push": {
+                    "type": "boolean",
+                  },
+                  "webhook": {
+                    "type": "boolean",
+                  },
+                },
+                "required": [
+                  "email",
+                  "webhook",
+                  "push",
+                ],
+                "type": "object",
+              },
+              "email": {
+                "type": "string",
+              },
+              "events": {
+                "additionalProperties": {
+                  "type": "boolean",
+                },
+                "type": "object",
+              },
+              "optIn": {
+                "type": "boolean",
+              },
+              "updatedAt": {
+                "type": "number",
+              },
+              "webhookUrl": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "address",
+              "optIn",
+            ],
+            "type": [
+              "object",
+              "null",
+            ],
+          },
+          "supportedTransitions": {
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+        },
+        "required": [
+          "address",
+          "optedIn",
+          "channels",
+          "events",
+          "preference",
+          "supportedTransitions",
+        ],
+        "type": "object",
+      },
+      "NotificationPreferencesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "maxLength": 254,
+            "minLength": 1,
+            "type": "string",
+          },
+          "channels": {
+            "properties": {
+              "email": {
+                "type": "boolean",
+              },
+              "push": {
+                "type": "boolean",
+              },
+              "webhook": {
+                "type": "boolean",
+              },
+            },
+            "type": "object",
+          },
+          "email": {
+            "maxLength": 254,
+            "type": "string",
+          },
+          "events": {
+            "additionalProperties": {
+              "type": "boolean",
+            },
+            "type": "object",
+          },
+          "optIn": {
+            "type": "boolean",
+          },
+          "optedIn": {
+            "type": "boolean",
+          },
+          "webhookUrl": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
       "OpenIssue": {
         "properties": {
           "id": {
@@ -1861,7 +2104,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/reserve": {
       "post": {
-        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Rate-limited to **10 requests per IP per minute**.",
+        "description": "Assigns a contributor to an \`open\` bounty, transitioning its status to \`reserved\`. Only one contributor can hold a reservation at a time. Reuse the same \`Idempotency-Key\` for retries; successful reservations and unknown outcomes are replayed instead of re-executing the transition. Retries are bounded at three execution attempts. Rate-limited to **10 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",
@@ -1870,6 +2113,15 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
             "schema": {
               "example": "BNT-0001",
               "minLength": 1,
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "description": "Optional key used to replay the reservation outcome for retries.",
               "type": "string",
             },
           },
@@ -1912,6 +2164,16 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
               },
             },
             "description": "Bounty not found, not open, or request input is invalid (\`BOUNTY_RESERVE_INVALID_INPUT\`).",
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "The reserve outcome remains unknown after the bounded retry attempts.",
           },
         },
         "summary": "Reserve a bounty",
@@ -1981,7 +2243,7 @@ Maintainers may \`cancel\` an \`open\` bounty before reservation, or \`refund\` 
     },
     "/api/bounties/{id}/submit": {
       "post": {
-        "description": "Transitions a \`reserved\` bounty to \`submitted\` by attaching a submission URL. The \`contributor\` field must exactly match the address that reserved the bounty. Rate-limited to **5 requests per IP per minute**.",
+        "description": "Transitions a \`reserved\` bounty to \`submitted\` by attaching a submission URL. The \`contributor\` field must exactly match the address that reserved the bounty. The submission URL must be an exact GitHub PR URL and belong to the bounty repository; malformed or mismatched URLs do not change bounty state. Reusing an \`Idempotency-Key\` replays the original successful submit response, while reusing it with a different body returns 422. Rate-limited to **5 requests per IP per minute**.",
         "parameters": [
           {
             "in": "path",
@@ -2299,6 +2561,1070 @@ Response is cached with \`Cache-Control: public, max-age=300\` (5 min) since the
         "summary": "Contributor leaderboard",
         "tags": [
           "Leaderboard",
+        ],
+      },
+    },
+    "/api/notification-preferences": {
+      "put": {
+        "description": "Same validation, authorization, and response as PUT /api/notification-preferences/{address}, with \`address\` supplied in the request body.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-stellar-public-key",
+            "required": true,
+            "schema": {
+              "description": "Address whose notification preference is being changed. Must match the path or body address.",
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "x-stellar-signature",
+            "required": true,
+            "schema": {
+              "description": "Signature over the raw JSON request body from the address whose preference is being changed.",
+              "type": "string",
+            },
+          },
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "maxLength": 254,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "channels": {
+                    "properties": {
+                      "email": {
+                        "type": "boolean",
+                      },
+                      "push": {
+                        "type": "boolean",
+                      },
+                      "webhook": {
+                        "type": "boolean",
+                      },
+                    },
+                    "type": "object",
+                  },
+                  "email": {
+                    "maxLength": 254,
+                    "type": "string",
+                  },
+                  "events": {
+                    "additionalProperties": {
+                      "type": "boolean",
+                    },
+                    "type": "object",
+                  },
+                  "optIn": {
+                    "type": "boolean",
+                  },
+                  "optedIn": {
+                    "type": "boolean",
+                  },
+                  "webhookUrl": {
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "address": {
+                          "type": "string",
+                        },
+                        "channels": {
+                          "properties": {
+                            "email": {
+                              "type": "boolean",
+                            },
+                            "push": {
+                              "type": "boolean",
+                            },
+                            "webhook": {
+                              "type": "boolean",
+                            },
+                          },
+                          "required": [
+                            "email",
+                            "webhook",
+                            "push",
+                          ],
+                          "type": "object",
+                        },
+                        "events": {
+                          "additionalProperties": {
+                            "type": "boolean",
+                          },
+                          "type": "object",
+                        },
+                        "optedIn": {
+                          "type": "boolean",
+                        },
+                        "preference": {
+                          "properties": {
+                            "address": {
+                              "type": "string",
+                            },
+                            "channels": {
+                              "properties": {
+                                "email": {
+                                  "type": "boolean",
+                                },
+                                "push": {
+                                  "type": "boolean",
+                                },
+                                "webhook": {
+                                  "type": "boolean",
+                                },
+                              },
+                              "required": [
+                                "email",
+                                "webhook",
+                                "push",
+                              ],
+                              "type": "object",
+                            },
+                            "email": {
+                              "type": "string",
+                            },
+                            "events": {
+                              "additionalProperties": {
+                                "type": "boolean",
+                              },
+                              "type": "object",
+                            },
+                            "optIn": {
+                              "type": "boolean",
+                            },
+                            "updatedAt": {
+                              "type": "number",
+                            },
+                            "webhookUrl": {
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "address",
+                            "optIn",
+                          ],
+                          "type": [
+                            "object",
+                            "null",
+                          ],
+                        },
+                        "supportedTransitions": {
+                          "items": {
+                            "type": "string",
+                          },
+                          "type": "array",
+                        },
+                      },
+                      "required": [
+                        "address",
+                        "optedIn",
+                        "channels",
+                        "events",
+                        "preference",
+                        "supportedTransitions",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Updated notification preferences.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid or missing address, optIn, contact field, channel choice, or event map.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Missing or invalid Stellar signature.",
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Signer public key does not match the preference address.",
+          },
+        },
+        "summary": "Update notification preferences by body address",
+        "tags": [
+          "Notifications",
+        ],
+      },
+    },
+    "/api/notification-preferences/push": {
+      "delete": {
+        "description": "Removes a browser push subscription by https endpoint.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "endpoint": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "endpoint",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "removed": {
+                          "type": "boolean",
+                        },
+                      },
+                      "required": [
+                        "removed",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Removal result.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid endpoint.",
+          },
+        },
+        "summary": "Remove browser push subscription",
+        "tags": [
+          "Notifications",
+        ],
+      },
+      "post": {
+        "description": "Registers or refreshes an https browser push endpoint. Re-subscribing with the same endpoint is idempotent.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "endpoint": {
+                    "type": "string",
+                  },
+                  "keys": {
+                    "properties": {
+                      "auth": {
+                        "type": "string",
+                      },
+                      "p256dh": {
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "p256dh",
+                      "auth",
+                    ],
+                    "type": "object",
+                  },
+                },
+                "required": [
+                  "endpoint",
+                  "keys",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "createdAt": {
+                          "type": "number",
+                        },
+                        "endpoint": {
+                          "example": "https://push.example.test/subscription",
+                          "type": "string",
+                        },
+                        "keys": {
+                          "properties": {
+                            "auth": {
+                              "type": "string",
+                            },
+                            "p256dh": {
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "p256dh",
+                            "auth",
+                          ],
+                          "type": "object",
+                        },
+                      },
+                      "required": [
+                        "endpoint",
+                        "keys",
+                        "createdAt",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Stored push subscription.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid endpoint or keys.",
+          },
+        },
+        "summary": "Register browser push subscription",
+        "tags": [
+          "Notifications",
+        ],
+      },
+    },
+    "/api/notification-preferences/{address}": {
+      "get": {
+        "description": "Returns the stored address, opt-in state, channel choice, event choices, and supported transitions. The response preserves the stored channel choice and address after repeated toggles.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "address": {
+                          "type": "string",
+                        },
+                        "channels": {
+                          "properties": {
+                            "email": {
+                              "type": "boolean",
+                            },
+                            "push": {
+                              "type": "boolean",
+                            },
+                            "webhook": {
+                              "type": "boolean",
+                            },
+                          },
+                          "required": [
+                            "email",
+                            "webhook",
+                            "push",
+                          ],
+                          "type": "object",
+                        },
+                        "events": {
+                          "additionalProperties": {
+                            "type": "boolean",
+                          },
+                          "type": "object",
+                        },
+                        "optedIn": {
+                          "type": "boolean",
+                        },
+                        "preference": {
+                          "properties": {
+                            "address": {
+                              "type": "string",
+                            },
+                            "channels": {
+                              "properties": {
+                                "email": {
+                                  "type": "boolean",
+                                },
+                                "push": {
+                                  "type": "boolean",
+                                },
+                                "webhook": {
+                                  "type": "boolean",
+                                },
+                              },
+                              "required": [
+                                "email",
+                                "webhook",
+                                "push",
+                              ],
+                              "type": "object",
+                            },
+                            "email": {
+                              "type": "string",
+                            },
+                            "events": {
+                              "additionalProperties": {
+                                "type": "boolean",
+                              },
+                              "type": "object",
+                            },
+                            "optIn": {
+                              "type": "boolean",
+                            },
+                            "updatedAt": {
+                              "type": "number",
+                            },
+                            "webhookUrl": {
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "address",
+                            "optIn",
+                          ],
+                          "type": [
+                            "object",
+                            "null",
+                          ],
+                        },
+                        "supportedTransitions": {
+                          "items": {
+                            "type": "string",
+                          },
+                          "type": "array",
+                        },
+                      },
+                      "required": [
+                        "address",
+                        "optedIn",
+                        "channels",
+                        "events",
+                        "preference",
+                        "supportedTransitions",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Stored notification preferences.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid address.",
+          },
+        },
+        "summary": "Get stored notification preferences",
+        "tags": [
+          "Notifications",
+        ],
+      },
+      "put": {
+        "description": "Updates the preference for the path address. If \`address\` is also present in the body it must match the path (HTTP 400 otherwise). \`optIn\` defaults to true when omitted; a body address cannot target another address. Omitted contact fields and channel choices stay stored. Requires a signed caller whose public key matches the address.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "x-stellar-public-key",
+            "required": true,
+            "schema": {
+              "description": "Address whose notification preference is being changed. Must match the path or body address.",
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "x-stellar-signature",
+            "required": true,
+            "schema": {
+              "description": "Signature over the raw JSON request body from the address whose preference is being changed.",
+              "type": "string",
+            },
+          },
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "maxLength": 254,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "channels": {
+                    "properties": {
+                      "email": {
+                        "type": "boolean",
+                      },
+                      "push": {
+                        "type": "boolean",
+                      },
+                      "webhook": {
+                        "type": "boolean",
+                      },
+                    },
+                    "type": "object",
+                  },
+                  "email": {
+                    "maxLength": 254,
+                    "type": "string",
+                  },
+                  "events": {
+                    "additionalProperties": {
+                      "type": "boolean",
+                    },
+                    "type": "object",
+                  },
+                  "optIn": {
+                    "type": "boolean",
+                  },
+                  "optedIn": {
+                    "type": "boolean",
+                  },
+                  "webhookUrl": {
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "address": {
+                          "type": "string",
+                        },
+                        "channels": {
+                          "properties": {
+                            "email": {
+                              "type": "boolean",
+                            },
+                            "push": {
+                              "type": "boolean",
+                            },
+                            "webhook": {
+                              "type": "boolean",
+                            },
+                          },
+                          "required": [
+                            "email",
+                            "webhook",
+                            "push",
+                          ],
+                          "type": "object",
+                        },
+                        "events": {
+                          "additionalProperties": {
+                            "type": "boolean",
+                          },
+                          "type": "object",
+                        },
+                        "optedIn": {
+                          "type": "boolean",
+                        },
+                        "preference": {
+                          "properties": {
+                            "address": {
+                              "type": "string",
+                            },
+                            "channels": {
+                              "properties": {
+                                "email": {
+                                  "type": "boolean",
+                                },
+                                "push": {
+                                  "type": "boolean",
+                                },
+                                "webhook": {
+                                  "type": "boolean",
+                                },
+                              },
+                              "required": [
+                                "email",
+                                "webhook",
+                                "push",
+                              ],
+                              "type": "object",
+                            },
+                            "email": {
+                              "type": "string",
+                            },
+                            "events": {
+                              "additionalProperties": {
+                                "type": "boolean",
+                              },
+                              "type": "object",
+                            },
+                            "optIn": {
+                              "type": "boolean",
+                            },
+                            "updatedAt": {
+                              "type": "number",
+                            },
+                            "webhookUrl": {
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "address",
+                            "optIn",
+                          ],
+                          "type": [
+                            "object",
+                            "null",
+                          ],
+                        },
+                        "supportedTransitions": {
+                          "items": {
+                            "type": "string",
+                          },
+                          "type": "array",
+                        },
+                      },
+                      "required": [
+                        "address",
+                        "optedIn",
+                        "channels",
+                        "events",
+                        "preference",
+                        "supportedTransitions",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Updated notification preferences.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid address, optIn, contact field, channel choice, or event map.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Missing or invalid Stellar signature.",
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Signer public key does not match the preference address.",
+          },
+        },
+        "summary": "Update notification preferences",
+        "tags": [
+          "Notifications",
+        ],
+      },
+    },
+    "/api/notifications/opt-in": {
+      "post": {
+        "description": "Creates or replaces the notification preference for an address. Repeating the same address is an idempotent upsert (HTTP 200) and omitting stored contact fields preserves them. \`optIn\` must be a boolean; \`email\` must be a valid email address; \`webhookUrl\` must be an https URL. Unknown fields are rejected with HTTP 400.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-stellar-public-key",
+            "required": true,
+            "schema": {
+              "description": "Address whose notification preference is being changed. Must match the path or body address.",
+              "type": "string",
+            },
+          },
+          {
+            "in": "header",
+            "name": "x-stellar-signature",
+            "required": true,
+            "schema": {
+              "description": "Signature over the raw JSON request body from the address whose preference is being changed.",
+              "type": "string",
+            },
+          },
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "maxLength": 254,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "email": {
+                    "maxLength": 254,
+                    "type": "string",
+                  },
+                  "optIn": {
+                    "type": "boolean",
+                  },
+                  "webhookUrl": {
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "address",
+                  "optIn",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "address": {
+                          "type": "string",
+                        },
+                        "channels": {
+                          "properties": {
+                            "email": {
+                              "type": "boolean",
+                            },
+                            "push": {
+                              "type": "boolean",
+                            },
+                            "webhook": {
+                              "type": "boolean",
+                            },
+                          },
+                          "required": [
+                            "email",
+                            "webhook",
+                            "push",
+                          ],
+                          "type": "object",
+                        },
+                        "email": {
+                          "type": "string",
+                        },
+                        "events": {
+                          "additionalProperties": {
+                            "type": "boolean",
+                          },
+                          "type": "object",
+                        },
+                        "optIn": {
+                          "type": "boolean",
+                        },
+                        "updatedAt": {
+                          "type": "number",
+                        },
+                        "webhookUrl": {
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "address",
+                        "optIn",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Stored preference.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid address, optIn, or contact field.",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Missing or invalid Stellar signature.",
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Signer public key does not match the preference address.",
+          },
+        },
+        "summary": "Set notification opt-in preference",
+        "tags": [
+          "Notifications",
+        ],
+      },
+    },
+    "/api/notifications/opt-in/{address}": {
+      "get": {
+        "description": "Returns the stored opt-in state and preference for an address. Addresses are trimmed before lookup; an invalid address returns HTTP 400.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "example": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "address": {
+                          "type": "string",
+                        },
+                        "optedIn": {
+                          "type": "boolean",
+                        },
+                        "preference": {
+                          "properties": {
+                            "address": {
+                              "type": "string",
+                            },
+                            "channels": {
+                              "properties": {
+                                "email": {
+                                  "type": "boolean",
+                                },
+                                "push": {
+                                  "type": "boolean",
+                                },
+                                "webhook": {
+                                  "type": "boolean",
+                                },
+                              },
+                              "required": [
+                                "email",
+                                "webhook",
+                                "push",
+                              ],
+                              "type": "object",
+                            },
+                            "email": {
+                              "type": "string",
+                            },
+                            "events": {
+                              "additionalProperties": {
+                                "type": "boolean",
+                              },
+                              "type": "object",
+                            },
+                            "optIn": {
+                              "type": "boolean",
+                            },
+                            "updatedAt": {
+                              "type": "number",
+                            },
+                            "webhookUrl": {
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "address",
+                            "optIn",
+                          ],
+                          "type": [
+                            "object",
+                            "null",
+                          ],
+                        },
+                        "supportedTransitions": {
+                          "items": {
+                            "type": "string",
+                          },
+                          "type": "array",
+                        },
+                      },
+                      "required": [
+                        "address",
+                        "optedIn",
+                        "preference",
+                        "supportedTransitions",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Stored opt-in preference.",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid address.",
+          },
+        },
+        "summary": "Get notification opt-in preference",
+        "tags": [
+          "Notifications",
         ],
       },
     },

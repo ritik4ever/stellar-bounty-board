@@ -123,12 +123,13 @@ export const notificationJournalEntrySchema = z.object({
     .min(1)
     .max(1000),
   channel: z.enum(['EMAIL', 'WEBHOOK']),
-  status: z.enum(['in_progress', 'pending', 'completed']),
+  status: z.enum(['in_progress', 'pending', 'completed', 'failed']),
   outcomes: z.array(z.unknown()),
   attempts: z.number().int().nonnegative(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   lastError: z.string().optional(),
+  outcomeUnknown: z.boolean().optional(),
 });
 
 /**
@@ -149,3 +150,86 @@ export const webhookUrlSchema = z
       return false;
     }
   }, 'webhook URL must be a well-formed https URL');
+
+// ── Notification preference API boundary (SBB-2026-396) ─────────────────────
+
+const MAX_NOTIFICATION_ADDRESS_LENGTH = 254;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Address whose notification preference is being read or changed. Kept opaque
+ * (existing callers use both Stellar keys and test addresses) but trimmed,
+ * bounded, and free of control characters.
+ */
+export const notificationAddressSchema = z
+  .string({
+    required_error: 'address is required.',
+    invalid_type_error: 'address is required.',
+  })
+  .trim()
+  .min(1, 'address is required.')
+  .max(MAX_NOTIFICATION_ADDRESS_LENGTH, 'address is too long')
+  .refine((value) => !CONTROL_CHARS.test(value), 'address must not contain control characters');
+
+/**
+ * Optional contact email. An empty string clears the stored email; any other
+ * value must look like a deliverable address and must not inject headers.
+ */
+export const notificationEmailSchema = z
+  .string()
+  .trim()
+  .max(254, 'email is too long')
+  .refine((value) => !CONTROL_CHARS.test(value), 'email must not contain control characters')
+  .refine(
+    (value) => value === '' || EMAIL_PATTERN.test(value),
+    'email must be a valid email address',
+  );
+
+export const notificationChannelsSchema = z.object({
+  email: z.boolean().optional(),
+  webhook: z.boolean().optional(),
+  push: z.boolean().optional(),
+});
+
+export const notificationEventsSchema = z
+  .record(z.boolean())
+  .refine(
+    (events) =>
+      Object.keys(events).every((key) => key.length <= 64 && /^[a-z][a-z0-9_]*$/.test(key)),
+    'event names must be lowercase snake_case and at most 64 characters',
+  );
+
+export const notificationOptInBodySchema = z
+  .object({
+    address: notificationAddressSchema,
+    optIn: z.boolean({
+      required_error: 'optIn must be a boolean.',
+      invalid_type_error: 'optIn must be a boolean.',
+    }),
+    email: notificationEmailSchema.optional(),
+    webhookUrl: webhookUrlSchema.optional(),
+  })
+  .strict();
+
+/**
+ * Body accepted by both preference PUT routes. `optedIn` is accepted as an
+ * alias for `optIn` because the settings page sends both; unknown keys are
+ * rejected so a preference request cannot smuggle bounty or payout fields.
+ */
+export const notificationPreferencesBodySchema = z
+  .object({
+    address: notificationAddressSchema.optional(),
+    optIn: z.boolean().optional(),
+    optedIn: z.boolean().optional(),
+    email: notificationEmailSchema.optional(),
+    webhookUrl: webhookUrlSchema.optional(),
+    channels: notificationChannelsSchema.optional(),
+    events: notificationEventsSchema.optional(),
+  })
+  .strict();
+
+export type NotificationPreferenceChannels = {
+  email: boolean;
+  webhook: boolean;
+  push: boolean;
+};
