@@ -428,12 +428,20 @@ export async function resolveDisputeBounty(
   id: string,
   arbiter: string,
   release: boolean,
-  transactionHash?: string
+  transactionHash?: string,
+  options?: { idempotencyKey?: string; signal?: AbortSignal }
 ): Promise<Bounty> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options?.idempotencyKey) {
+    headers['Idempotency-Key'] = options.idempotencyKey;
+  }
+
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/resolve-dispute`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ arbiter, release, transactionHash }),
+    retry: false,
+    signal: options?.signal,
   });
 
   return body.data;

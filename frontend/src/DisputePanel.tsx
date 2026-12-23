@@ -1,7 +1,15 @@
-import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, Scale, ShieldAlert, ArrowRight } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Scale,
+  ShieldAlert,
+  ArrowRight,
+  RefreshCw,
+  Clock,
+} from 'lucide-react';
 import { Bounty } from './types';
-import { disputeBounty, resolveDisputeBounty } from './api';
+import { disputeBounty, getBounty, resolveDisputeBounty } from './api';
 
 export interface DisputePanelProps {
   bounty: Bounty;
@@ -9,6 +17,34 @@ export interface DisputePanelProps {
   currentUserAddress?: string;
   configuredArbiterAddress?: string;
   formatTimestamp?: (timestamp?: number) => string;
+  confirmationTimeoutMs?: number;
+}
+
+interface PendingResolution {
+  release: boolean;
+  arbiter: string;
+  txHash?: string;
+  idempotencyKey: string;
+}
+
+const DEFAULT_CONFIRMATION_TIMEOUT_MS = 30_000;
+
+export function isConfirmationTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) {
+    return false;
+  }
+  if (err.name === 'AbortError' || err.name === 'TimeoutError') {
+    return true;
+  }
+  return /timed?\s*out|timeout|504|gateway timeout|confirmation/i.test(err.message);
+}
+
+function createResolutionIdempotencyKey(bountyId: string, release: boolean): string {
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `resolve-dispute:${bountyId}:${release ? 'release' : 'refund'}:${randomPart}`;
 }
 
 export default function DisputePanel({
@@ -17,6 +53,7 @@ export default function DisputePanel({
   currentUserAddress = '',
   configuredArbiterAddress = '',
   formatTimestamp = (v) => (v ? new Date(v * 1000).toLocaleString() : ''),
+  confirmationTimeoutMs = DEFAULT_CONFIRMATION_TIMEOUT_MS,
 }: DisputePanelProps) {
   const [isOpenFormVisible, setIsOpenFormVisible] = useState(false);
   const [reason, setReason] = useState('');
@@ -28,8 +65,12 @@ export default function DisputePanel({
   );
   const [txHash, setTxHash] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [pendingResolution, setPendingResolution] = useState<PendingResolution | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const isSubmittingRef = useRef(false);
 
   const nowSeconds = Math.floor(Date.now() / 1000);
   const isWithinWindow = bounty.deadlineAt ? nowSeconds <= bounty.deadlineAt : true;
@@ -96,10 +137,38 @@ export default function DisputePanel({
     }
   };
 
+  const applyConfirmedResolution = (updated: Bounty, alreadySettled = false) => {
+    const isReleased = updated.status === 'released';
+    setPendingResolution(null);
+    setStatusNote(null);
+    setError(null);
+    setSuccessMessage(
+      alreadySettled
+        ? isReleased
+          ? 'Dispute resolution was already confirmed: Escrow funds were released to the contributor.'
+          : 'Dispute resolution was already confirmed: Escrow funds were refunded to the maintainer.'
+        : isReleased
+          ? 'Dispute resolved: Escrow funds released to contributor.'
+          : 'Dispute resolved: Escrow funds refunded to maintainer.'
+    );
+    setTxHash('');
+    if (onBountyUpdated) {
+      onBountyUpdated(updated);
+    }
+  };
+
   // Handle dispute resolution by arbiter
-  const handleResolveDispute = async (release: boolean) => {
+  const handleResolveDispute = async (
+    release: boolean,
+    existingPending?: PendingResolution | null
+  ) => {
+    if (isSubmittingRef.current) {
+      return;
+    }
+
     setError(null);
     setSuccessMessage(null);
+    setStatusNote(null);
 
     const activeArbiter = arbiterAddress.trim() || currentUserAddress.trim();
     if (!activeArbiter) {
@@ -113,22 +182,83 @@ export default function DisputePanel({
       return;
     }
 
+    const idempotencyKey =
+      existingPending && existingPending.release === release
+        ? existingPending.idempotencyKey
+        : createResolutionIdempotencyKey(bounty.id, release);
+
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
+
+    // Before retrying after a timeout, verify whether the previous submission already settled
+    // so we never duplicate an escrow release or refund.
+    if (existingPending) {
+      try {
+        const latest = await getBounty(bounty.id);
+        if (latest && (latest.status === 'released' || latest.status === 'refunded')) {
+          applyConfirmedResolution(latest, true);
+          isSubmittingRef.current = false;
+          setIsSubmitting(false);
+          return;
+        }
+      } catch {
+        // Status lookup failed; fall through to idempotent retry with the same key.
+      }
+    }
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => {
+      controller.abort();
+    }, confirmationTimeoutMs);
+
     try {
-      const updated = await resolveDisputeBounty(bounty.id, activeArbiter, release, cleanTxHash);
-      setSuccessMessage(
-        release
-          ? 'Dispute resolved: Escrow funds released to contributor.'
-          : 'Dispute resolved: Escrow funds refunded to maintainer.'
-      );
-      setTxHash('');
-      if (onBountyUpdated) {
-        onBountyUpdated(updated);
+      const updated = await resolveDisputeBounty(bounty.id, activeArbiter, release, cleanTxHash, {
+        idempotencyKey,
+        signal: controller.signal,
+      });
+      applyConfirmedResolution(updated, false);
+    } catch (err) {
+      if (controller.signal.aborted || isConfirmationTimeoutError(err)) {
+        setPendingResolution({
+          release,
+          arbiter: activeArbiter,
+          txHash: cleanTxHash,
+          idempotencyKey,
+        });
+        setError(null);
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to resolve dispute.');
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCheckResolutionStatus = async () => {
+    if (isCheckingStatus || isSubmittingRef.current) {
+      return;
+    }
+    setIsCheckingStatus(true);
+    setError(null);
+    setStatusNote(null);
+
+    try {
+      const latest = await getBounty(bounty.id);
+      if (latest && (latest.status === 'released' || latest.status === 'refunded')) {
+        applyConfirmedResolution(latest, true);
+      } else {
+        setStatusNote(
+          'Dispute is still pending on-chain confirmation. You can safely retry or update the details below.'
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to resolve dispute.');
+      setError(
+        err instanceof Error ? err.message : 'Unable to check current dispute status. Try again.'
+      );
     } finally {
-      setIsSubmitting(false);
+      setIsCheckingStatus(false);
     }
   };
 
@@ -172,6 +302,70 @@ export default function DisputePanel({
         >
           <CheckCircle2 size={18} aria-hidden="true" />
           <span>{successMessage}</span>
+        </div>
+      )}
+
+      {pendingResolution && (
+        <div
+          className="dispute-panel__recovery"
+          role="alert"
+          data-testid="dispute-timeout-recovery"
+        >
+          <div className="dispute-panel__recovery-header">
+            <Clock size={18} aria-hidden="true" />
+            <span>Transaction Submitted — Confirmation Timed Out</span>
+          </div>
+          <p className="dispute-panel__recovery-body">
+            Your{' '}
+            <strong>
+              {pendingResolution.release ? 'release to contributor' : 'refund to maintainer'}
+            </strong>{' '}
+            request was submitted, but confirmation timed out. Your entered arbiter address and
+            transaction hash have been preserved. Check status or retry — retrying verifies whether
+            the payout already settled so escrow funds are not duplicated.
+          </p>
+          {statusNote && (
+            <p className="dispute-panel__recovery-note" data-testid="dispute-status-note">
+              {statusNote}
+            </p>
+          )}
+          <div className="dispute-panel__recovery-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              data-testid="retry-resolution-btn"
+              onClick={() => handleResolveDispute(pendingResolution.release, pendingResolution)}
+              disabled={isSubmitting || isCheckingStatus}
+            >
+              <RefreshCw size={15} aria-hidden="true" />
+              {isSubmitting
+                ? 'Retrying…'
+                : pendingResolution.release
+                  ? 'Retry Release Confirmation'
+                  : 'Retry Refund Confirmation'}
+            </button>
+            <button
+              type="button"
+              className="ghost-button"
+              data-testid="check-resolution-status-btn"
+              onClick={handleCheckResolutionStatus}
+              disabled={isSubmitting || isCheckingStatus}
+            >
+              {isCheckingStatus ? 'Checking Status…' : 'Check Status'}
+            </button>
+            <button
+              type="button"
+              className="ghost-button"
+              data-testid="edit-resolution-btn"
+              onClick={() => {
+                setPendingResolution(null);
+                setStatusNote(null);
+              }}
+              disabled={isSubmitting || isCheckingStatus}
+            >
+              Dismiss &amp; Edit Details
+            </button>
+          </div>
         </div>
       )}
 
@@ -387,8 +581,8 @@ export default function DisputePanel({
                 type="button"
                 className="secondary-button dispute-panel__resolve-release"
                 data-testid="resolve-release-btn"
-                onClick={() => handleResolveDispute(true)}
-                disabled={isSubmitting || !arbiterAddress.trim()}
+                onClick={() => handleResolveDispute(true, pendingResolution)}
+                disabled={isSubmitting || isCheckingStatus || !arbiterAddress.trim()}
                 title="Release escrowed funds to contributor"
               >
                 Release to Contributor <ArrowRight size={16} aria-hidden="true" />
@@ -397,8 +591,8 @@ export default function DisputePanel({
                 type="button"
                 className="ghost-button dispute-panel__resolve-refund"
                 data-testid="resolve-refund-btn"
-                onClick={() => handleResolveDispute(false)}
-                disabled={isSubmitting || !arbiterAddress.trim()}
+                onClick={() => handleResolveDispute(false, pendingResolution)}
+                disabled={isSubmitting || isCheckingStatus || !arbiterAddress.trim()}
                 title="Refund escrowed funds back to maintainer"
               >
                 Refund to Maintainer

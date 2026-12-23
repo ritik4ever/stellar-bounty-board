@@ -3396,6 +3396,45 @@ select {
   color: #15803d;
 }
 
+.dispute-panel__recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid #d97706;
+  color: var(--text-primary, #111827);
+  font-size: 0.9rem;
+}
+
+.dispute-panel__recovery-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.dispute-panel__recovery-body {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--text-secondary, #374151);
+}
+
+.dispute-panel__recovery-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #92400e;
+}
+
+.dispute-panel__recovery-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .dispute-panel__description {
   margin: 0 0 14px;
   font-size: 0.92rem;
