@@ -18,6 +18,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   delete process.env.BOUNTY_STORE_PATH;
   delete process.env.ARBITER_ADDRESS;
   try {

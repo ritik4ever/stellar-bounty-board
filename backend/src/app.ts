@@ -74,6 +74,7 @@ import {
 } from './webhooks/signatureVerification';
 import {
   createBountyCreationSignatureMiddleware,
+  createContributorSignatureAuthMiddleware,
   createStellarSignatureAuthMiddleware,
 } from './middleware/auth';
 import { idempotencyMiddleware } from './middleware/idempotency';
@@ -1852,14 +1853,18 @@ app.post(
   '/api/bounties/:id/dispute',
   mutationLimiter,
   enforceBodyLimit(DEFAULT_BODY_LIMIT),
-  createStellarSignatureAuthMiddleware(),
+  createContributorSignatureAuthMiddleware('dispute'),
   validateBody(disputeBountySchema),
   async (req: Request, res: Response) => {
     try {
       const bounty = await disputeBounty(
         parseId(req.params.id),
         req.body.contributor,
-        req.body.reason
+        req.body.reason,
+        {
+          repo: req.body.repo,
+          signerPublicKey: req.signerPublicKey,
+        }
       );
 
       res.json({ data: bounty });
