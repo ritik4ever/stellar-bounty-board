@@ -10,9 +10,10 @@ import { resetIdempotencyStore } from '../src/idempotency';
 import { CONTRIBUTOR, MAINTAINER, OTHER_ACCOUNT } from './fixtures';
 
 const bountyId = 'BNT-9371';
+const reviewWindowEnd = 1_800_000_000;
 
-function submittedBountyAtDeadline(): BountyRecord {
-  const now = Math.floor(Date.now() / 1000);
+function submittedBountyAtReviewWindowEnd(): BountyRecord {
+  const now = reviewWindowEnd;
   return {
     id: bountyId,
     repo: 'owner/repo',
@@ -51,7 +52,7 @@ describe('POST /api/bounties/:id/release', () => {
     previousAuditStorePath = process.env.BOUNTY_AUDIT_STORE_PATH;
     storeFile = path.join(os.tmpdir(), `release-api-${randomUUID()}.json`);
     auditStoreFile = storeFile.replace(/\.json$/i, '.audit.json');
-    fs.writeFileSync(storeFile, JSON.stringify([submittedBountyAtDeadline()]), 'utf8');
+    fs.writeFileSync(storeFile, JSON.stringify([submittedBountyAtReviewWindowEnd()]), 'utf8');
     process.env.BOUNTY_STORE_PATH = storeFile;
     process.env.BOUNTY_AUDIT_STORE_PATH = auditStoreFile;
     resetIdempotencyStore();
@@ -79,30 +80,60 @@ describe('POST /api/bounties/:id/release', () => {
     resetIdempotencyStore();
   });
 
-  it('records one release at the deadline and retains the stored contributor', async () => {
+  it('replays a release after a response timeout at the review-window boundary', async () => {
     const body = { maintainer: MAINTAINER, transactionHash: 'a'.repeat(64) };
     const first = await request(app)
       .post(`/api/bounties/${bountyId}/release`)
       .set('Idempotency-Key', 'release-at-review-deadline')
       .send(body)
       .expect(200);
+    // Retrying with the original key recovers the committed response if the first response was lost.
     const replay = await request(app)
       .post(`/api/bounties/${bountyId}/release`)
       .set('Idempotency-Key', 'release-at-review-deadline')
       .send(body)
       .expect(200);
 
-    expect(first.body.data).toMatchObject({
-      id: bountyId,
-      status: 'released',
-      contributor: CONTRIBUTOR,
-      releasedTxHash: body.transactionHash,
+    expect(first.body).toEqual({
+      data: expect.objectContaining({
+        id: bountyId,
+        status: 'released',
+        contributor: CONTRIBUTOR,
+        releasedTxHash: body.transactionHash,
+      }),
     });
+    expect(Object.keys(first.body)).toEqual(['data']);
     expect(replay.body).toEqual(first.body);
 
     const [persisted] = JSON.parse(fs.readFileSync(storeFile, 'utf8')) as BountyRecord[];
     expect(persisted.status).toBe('released');
     expect(persisted.contributor).toBe(CONTRIBUTOR);
+    expect(persisted.version).toBe(4);
+    expect(persisted.events.filter((event) => event.type === 'released')).toHaveLength(1);
+  });
+
+  it('rejects a fresh-key retry after a timed-out release has already committed', async () => {
+    const body = { maintainer: MAINTAINER, transactionHash: 'b'.repeat(64) };
+
+    await request(app)
+      .post(`/api/bounties/${bountyId}/release`)
+      .set('Idempotency-Key', 'release-before-timeout')
+      .send(body)
+      .expect(200);
+
+    const retry = await request(app)
+      .post(`/api/bounties/${bountyId}/release`)
+      .set('Idempotency-Key', 'release-retry-after-timeout')
+      .send(body)
+      .expect(400);
+
+    expect(retry.body.error).toBe('Only submitted bounties can be released.');
+
+    const [persisted] = JSON.parse(fs.readFileSync(storeFile, 'utf8')) as BountyRecord[];
+    expect(persisted.status).toBe('released');
+    expect(persisted.contributor).toBe(CONTRIBUTOR);
+    expect(persisted.releasedTxHash).toBe(body.transactionHash);
+    expect(persisted.version).toBe(4);
     expect(persisted.events.filter((event) => event.type === 'released')).toHaveLength(1);
   });
 
