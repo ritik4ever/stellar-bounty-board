@@ -67,6 +67,27 @@ a {
   text-decoration: none;
 }
 
+/* Keep new board guidance/recovery copy readable in both themes (WCAG AA). */
+[data-testid='filters-status'],
+[data-testid='filters-sort'],
+[data-testid='filters-query'],
+[data-testid='filters-visible-count'],
+[data-testid='board-filters-summary'],
+[data-testid='board-filters-summary'] *,
+[data-testid='board-filters-hint'],
+[data-testid='board-filters-hint'] *,
+[data-testid='pagination-boundary'],
+[data-testid='pagination-boundary'] *,
+[data-testid='empty-state-details'],
+.empty-state__details,
+[data-testid*='stale'],
+[data-testid*='stale'] *,
+[class*='stale'],
+[class*='stale'] * {
+  color: var(--ink) !important;
+  opacity: 1 !important;
+}
+
 .primary-link:focus-visible,
 .secondary-link:focus-visible,
 .primary-button:focus-visible,
@@ -581,6 +602,13 @@ textarea:focus {
   color: var(--ink);
 }
 
+.empty-state__details {
+  margin: 8px auto 0;
+  max-width: 640px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .empty-state__message {
   margin: 0;
   font-size: 0.9rem;
@@ -812,6 +840,40 @@ textarea:focus {
 .board-filters__header p {
   margin: 6px 0 0;
   color: var(--muted);
+}
+
+.board-filters__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--mint-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.board-filters__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.stale-request-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(54, 63, 59, 0.14);
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.stale-request-notice p {
+  margin: 0;
 }
 
 .filter-grid {

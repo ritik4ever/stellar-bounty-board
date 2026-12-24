@@ -9,6 +9,8 @@ type Props = {
   hasFilters: boolean;
   /** Called when the user clicks "Clear filters" */
   onClearFilters: () => void;
+  /** Optional context shown beside the recovery action, e.g. active filters and accepted values. */
+  details?: string;
 };
 
 /**
@@ -16,12 +18,23 @@ type Props = {
  * The parent is responsible for deriving the heading/message from active
  * filter state so this component stays purely presentational and testable.
  */
-export default function EmptyState({ heading, message, hasFilters, onClearFilters }: Props) {
+export default function EmptyState({
+  heading,
+  message,
+  hasFilters,
+  onClearFilters,
+  details,
+}: Props) {
   return (
     <div className="empty-state empty-state--board" role="status" aria-live="polite">
       <SearchX className="empty-state__icon" aria-hidden="true" size={40} />
       <h3 className="empty-state__heading">{heading}</h3>
       <p className="empty-state__message">{message}</p>
+      {details && (
+        <p className="empty-state__details" data-testid="empty-state-details">
+          {details}
+        </p>
+      )}
       {hasFilters && (
         <button
           type="button"
