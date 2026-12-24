@@ -463,13 +463,24 @@ registry.registerPath({
   path: "/api/bounties/{id}/resolve-dispute",
   tags: ["Bounties"],
   summary: "Resolve a bounty dispute",
+  description:
+    "Resolves a `disputed` bounty in favor of either the contributor (`release: true`, transitions to `released`) " +
+    "or the maintainer (`release: false`, transitions to `refunded`). " +
+    "Preserves one final `disputeResolution` decision (`contributor` or `maintainer`) and `payee`. " +
+    "Supports `Idempotency-Key` for safe retries without duplicating payout/refund effects and optional `expectedVersion` for optimistic concurrency. " +
+    "Conflicting resolution attempts on an already resolved dispute return `409 Conflict`.",
   request: {
     params: z.object({ id: z.string().openapi(bountyIdParam.schema) }),
     body: jsonBody(resolveDisputeBountySchema),
   },
   responses: {
-    200: bountyDataResponse("Dispute resolved."),
-    400: errorResponse("Bounty is not disputed or the resolution is invalid."),
+    200: bountyDataResponse("Dispute resolved with one final decision and payee."),
+    400: errorResponse("Bounty is not disputed or request validation failed."),
+    403: errorResponse("Caller is not the configured arbiter."),
+    404: errorResponse("Bounty not found."),
+    409: errorResponse(
+      "Dispute has already been resolved or `expectedVersion` no longer matches the stored bounty."
+    ),
   },
 });
 
@@ -548,11 +559,43 @@ registry.registerPath({
   method: "get",
   path: "/api/open-issues",
   tags: ["Open Issues"],
-  summary: "List open feature requests",
+  summary: "List open GitHub issues",
   description:
-    "Returns a curated static list of open feature requests and contribution opportunities for the Stellar Bounty Board project itself.",
+    "Returns open GitHub issues for the configured repository with a 10-minute (`max-age=600`) cache. " +
+    "Preserves `repo`, `issueNumber`, pagination metadata (`page`, `perPage`, `hasMore`), and `cacheStatus` (`hit`, `miss`, `stale`, `rate-limited`). " +
+    "Empty issue lists return `200` with `data: []`. " +
+    "On GitHub 403 secondary rate limits, bounded retries are performed before serving stale cache (`200`) or returning `503` with `Retry-After`.",
+  request: {
+    query: z.object({
+      page: z.coerce.number().int().min(1).max(100).optional().openapi({
+        example: 1,
+        description: "1-indexed page number (1-100, default 1).",
+      }),
+      per_page: z.coerce.number().int().min(1).max(100).optional().openapi({
+        example: 30,
+        description: "Number of issues per page (1-100, default 30).",
+      }),
+    }),
+  },
   responses: {
-    200: jsonResponse("Array of open issues.", z.object({ data: z.array(openIssueSchema) })),
+    200: jsonResponse(
+      "Array of open issues with repo, issueNumber, pagination, and 10-minute cache metadata.",
+      z.object({
+        data: z.array(openIssueSchema),
+        meta: z.object({
+          repo: z.string(),
+          page: z.number().int(),
+          perPage: z.number().int(),
+          hasMore: z.boolean(),
+          cacheStatus: z.enum(["hit", "miss", "stale", "rate-limited"]),
+          cacheTtlSeconds: z.number().int(),
+        }),
+      })
+    ),
+    400: errorResponse("Invalid or unknown query parameters or non-empty request body."),
+    429: errorResponse("Local open-issues rate limit exceeded."),
+    502: errorResponse("GitHub API upstream failure with no cached fallback."),
+    503: errorResponse("GitHub API secondary rate limit exceeded after bounded retries with no cached fallback."),
   },
 });
 
