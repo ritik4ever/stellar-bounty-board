@@ -1855,15 +1855,78 @@ app.post(
   createStellarSignatureAuthMiddleware(),
   validateBody(disputeBountySchema),
   async (req: Request, res: Response) => {
+    const rawKey = req.headers['idempotency-key'];
+    const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
     try {
-      const bounty = await disputeBounty(
-        parseId(req.params.id),
-        req.body.contributor,
-        req.body.reason
+      const id = parseId(req.params.id);
+      const rawRequestId = req.headers['x-request-id'];
+      const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
+      const rawDeliveryId = req.headers['x-github-delivery'];
+      const deliveryRef = (Array.isArray(rawDeliveryId) ? rawDeliveryId[0] : rawDeliveryId)?.trim();
+      const eventRef = key || requestId || (typeof req.id === 'string' ? req.id : undefined);
+
+      const execute = async () => ({
+        status: 200,
+        body: {
+          data: await disputeBounty(id, req.body.contributor, req.body.reason, {
+            eventRef,
+            deliveryRef,
+          }),
+        },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      // Scope the key to this route and bounty, and fingerprint the dispute
+      // payload so an accidental key reuse cannot replay a different dispute.
+      const { result, replayed } = await runIdempotent(
+        `dispute:${id}:${key}`,
+        JSON.stringify([req.body.contributor, req.body.reason]),
+        execute
       );
 
-      res.json({ data: bounty });
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
+      if (error instanceof IdempotencyOutcomeUnknownError) {
+        res.status(503).json({
+          error: 'OUTCOME_UNKNOWN',
+          message: 'The dispute operation outcome could not be confirmed after 3 attempts.',
+          requestId: req.requestId,
+        });
+        return;
+      }
+
+      // Cache invalidation, notification, or response-path failures can occur
+      // after the dispute transition was durably persisted. If this retry's
+      // idempotency key is associated with the exact persisted dispute,
+      // replay it rather than executing a second transition or failing.
+      if (key) {
+        try {
+          const persisted = listBounties().find((bounty) => bounty.id === parseId(req.params.id));
+          if (
+            persisted?.status === 'disputed' &&
+            persisted.contributor === req.body.contributor &&
+            persisted.disputeReason === req.body.reason
+          ) {
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(200).json({ data: persisted });
+            return;
+          }
+        } catch {
+          // Preserve the original error when outcome recovery cannot read the store.
+        }
+      }
       sendError(res, req, error);
     }
   }
