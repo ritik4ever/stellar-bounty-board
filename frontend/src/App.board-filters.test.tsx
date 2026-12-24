@@ -106,7 +106,7 @@ describe('bounty board filter boundary guidance (#1790)', () => {
       );
     });
 
-    const boundary = screen.getByTestId('pagination-boundary');
+    const boundary = await screen.findByTestId('pagination-boundary');
     expect(boundary).toHaveTextContent('Final page of filtered results');
     expect(boundary).toHaveTextContent('1 visible of 1 matching');
     expect(boundary).toHaveTextContent('Status: Reserved');
@@ -127,7 +127,9 @@ describe('bounty board filter boundary guidance (#1790)', () => {
     expect(details).toHaveTextContent('Query: "zzz"');
     expect(details).toHaveTextContent(/Accepted statuses: Open/);
     expect(details).toHaveTextContent(/Accepted sorts: Newest first/);
-    expect(screen.getByTestId('board-filters-summary')).toHaveTextContent('Visible: 0 of 0 bounties');
+    expect(await screen.findByTestId('board-filters-summary')).toHaveTextContent(
+      'Visible: 0 of 0 bounties'
+    );
     expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument();
   });
 });
