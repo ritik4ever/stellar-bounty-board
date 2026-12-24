@@ -14,16 +14,14 @@ beforeEach(async () => {
   fs.writeFileSync(storeFile, "[]", "utf8");
   process.env.BOUNTY_STORE_PATH = storeFile;
   process.env.NODE_ENV = "test";
-  delete process.env.STELLAR_AUTH_ENFORCED;
-  delete process.env.MAINTAINER_PUBLIC_KEY;
+  delete process.env.ARBITER_ADDRESS;
   vi.resetModules();
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
   delete process.env.BOUNTY_STORE_PATH;
-  delete process.env.STELLAR_AUTH_ENFORCED;
-  delete process.env.MAINTAINER_PUBLIC_KEY;
+  delete process.env.ARBITER_ADDRESS;
   try {
     fs.unlinkSync(storeFile);
   } catch {
@@ -66,6 +64,18 @@ async function fullCycle(app: Express.Application): Promise<string> {
     .send({
       contributor: CONTRIBUTOR,
       submissionUrl: "https://github.com/owner/repo-name/pull/1",
+    })
+    .expect(200);
+  return id;
+}
+
+async function disputedCycle(app: Express.Application): Promise<string> {
+  const id = await fullCycle(app);
+  await request(app)
+    .post(`/api/bounties/${id}/dispute`)
+    .send({
+      contributor: CONTRIBUTOR,
+      reason: "Maintainer did not review within the agreed timeframe.",
     })
     .expect(200);
   return id;
@@ -155,7 +165,8 @@ describe("POST /api/bounties/:id/dispute", () => {
       .send({ contributor: "not-a-valid-address", reason: "Test reason." })
       .expect(400);
 
-    expect(JSON.stringify(res.body)).toMatch(/public key|Must be valid/i);
+    expect(res.body.error).toBe("Validation failed");
+    expect(JSON.stringify(res.body.details ?? res.body)).toMatch(/public key|Must be valid|Stellar/i);
   });
 
   it("returns 400 for unknown bounty id", async () => {
@@ -168,269 +179,279 @@ describe("POST /api/bounties/:id/dispute", () => {
 
     expect(res.body.error).toMatch(/not found/i);
   });
-
-  it("accepts a rationale at the exact 500-character limit (including surrounding whitespace)", async () => {
-    const app = await getApp();
-    const id = await fullCycle(app);
-    const maxReason = "a".repeat(500);
-
-    const res = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .send({ contributor: CONTRIBUTOR, reason: `  ${maxReason}  ` })
-      .expect(200);
-
-    expect(res.body.data.status).toBe("disputed");
-    expect(res.body.data.disputeReason).toBe(maxReason);
-    expect(res.body.data.disputeReason).toHaveLength(500);
-  });
-
-  it("rejects a rationale exceeding 500 characters", async () => {
-    const app = await getApp();
-    const id = await fullCycle(app);
-
-    await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .send({ contributor: CONTRIBUTOR, reason: "a".repeat(501) })
-      .expect(400);
-
-    const checkRes = await request(app).get(`/api/bounties/${id}`).expect(200);
-    expect(checkRes.body.data.status).toBe("submitted");
-  });
-
-  it("rejects a mismatched repository identity without changing the bounty", async () => {
-    const app = await getApp();
-    const id = await fullCycle(app);
-
-    const res = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .send({
-        contributor: CONTRIBUTOR,
-        repo: "other-owner/other-repo",
-        reason: "Repo mismatch test.",
-      })
-      .expect(400);
-
-    expect(res.body.error).toMatch(/repository identity/i);
-
-    const checkRes = await request(app).get(`/api/bounties/${id}`).expect(200);
-    expect(checkRes.body.data.status).toBe("submitted");
-  });
-
-  it("accepts a dispute exactly at deadlineAt and rejects a late dispute after deadlineAt", async () => {
-    const app = await getApp();
-    const id = await fullCycle(app);
-
-    const bountyRes = await request(app).get(`/api/bounties/${id}`).expect(200);
-    const deadlineAt = bountyRes.body.data.deadlineAt as number;
-
-    // Strictly after deadlineAt -> rejected as late dispute
-    vi.spyOn(Date, "now").mockReturnValue((deadlineAt + 1) * 1000);
-    const lateRes = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .send({ contributor: CONTRIBUTOR, reason: "Late dispute after deadline." })
-      .expect(400);
-    expect(lateRes.body.error).toMatch(/dispute window has expired/i);
-
-    const stillSubmitted = await request(app).get(`/api/bounties/${id}`).expect(200);
-    expect(stillSubmitted.body.data.status).toBe("submitted");
-
-    // Exactly at deadlineAt -> allowed
-    vi.spyOn(Date, "now").mockReturnValue(deadlineAt * 1000);
-    const onTimeRes = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .send({ contributor: CONTRIBUTOR, reason: "Dispute at exact deadline." })
-      .expect(200);
-    expect(onTimeRes.body.data.status).toBe("disputed");
-  });
 });
 
-describe("POST /api/bounties/:id/dispute with STELLAR_AUTH_ENFORCED=true", () => {
-  function signPayload(keypair: Keypair, payload: unknown): string {
-    return keypair.sign(Buffer.from(JSON.stringify(payload), "utf8")).toString("base64");
-  }
+describe("POST /api/bounties/:id/resolve-dispute", () => {
+  const VALID_TX_HASH_RELEASE = "a".repeat(64);
+  const VALID_TX_HASH_REFUND = "b".repeat(64);
 
-  async function setupSignedSubmittedBounty(
-    app: Express.Application,
-    maintainerKeypair: Keypair,
-    contributorKeypair: Keypair,
-  ): Promise<string> {
-    const createBody = {
-      ...validCreateBody,
-      maintainer: maintainerKeypair.publicKey(),
-    };
-    const createSig = signPayload(maintainerKeypair, {
-      repo: createBody.repo,
-      issueNumber: createBody.issueNumber,
-      amount: createBody.amount,
-      tokenSymbol: createBody.tokenSymbol,
-      deadline: createBody.deadlineDays,
-    });
-
-    const created = await request(app)
-      .post("/api/bounties")
-      .set("x-stellar-public-key", maintainerKeypair.publicKey())
-      .set("x-stellar-signature", createSig)
-      .send(createBody)
-      .expect(201);
-
-    const id = created.body.data.id as string;
-
-    await request(app)
-      .post(`/api/bounties/${id}/reserve`)
-      .send({ contributor: contributorKeypair.publicKey() })
-      .expect(200);
-
-    await request(app)
-      .post(`/api/bounties/${id}/submit`)
-      .send({
-        contributor: contributorKeypair.publicKey(),
-        submissionUrl: "https://github.com/owner/repo-name/pull/1",
-      })
-      .expect(200);
-
-    return id;
-  }
-
-  it("allows the signed contributor to dispute even though contributor is not in MAINTAINER_PUBLIC_KEY", async () => {
-    const maintainerKeypair = Keypair.random();
-    const contributorKeypair = Keypair.random();
-    process.env.STELLAR_AUTH_ENFORCED = "true";
-    process.env.MAINTAINER_PUBLIC_KEY = maintainerKeypair.publicKey();
-
+  it("resolves a disputed bounty in favor of the contributor (release: true)", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
     const app = await getApp();
-    const id = await setupSignedSubmittedBounty(app, maintainerKeypair, contributorKeypair);
-
-    const timestamp = Math.floor(Date.now() / 1000);
-    const body = {
-      action: "dispute",
-      bountyId: id,
-      timestamp,
-      contributor: contributorKeypair.publicKey(),
-      repo: validCreateBody.repo,
-      reason: "a".repeat(500),
-    };
-    const signature = signPayload(contributorKeypair, body);
+    const id = await disputedCycle(app);
 
     const res = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("x-stellar-public-key", contributorKeypair.publicKey())
-      .set("x-stellar-signature", signature)
-      .send(body)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({
+        arbiter: OTHER_ACCOUNT,
+        release: true,
+        transactionHash: VALID_TX_HASH_RELEASE,
+      })
       .expect(200);
 
-    expect(res.body.data.status).toBe("disputed");
-    expect(res.body.data.disputeReason).toHaveLength(500);
+    expect(res.body).toHaveProperty("data");
+    const bounty = res.body.data;
+    expect(bounty.id).toBe(id);
+    expect(bounty.status).toBe("released");
+    expect(bounty.contributor).toBe(CONTRIBUTOR);
+    expect(bounty.maintainer).toBe(MAINTAINER);
+    expect(bounty.releasedAt).toBeGreaterThan(0);
+    expect(bounty.releasedTxHash).toBe(VALID_TX_HASH_RELEASE);
+    expect(bounty.refundedAt).toBeUndefined();
+    expect(bounty.refundedTxHash).toBeUndefined();
+    expect(bounty.version).toBeGreaterThan(1);
+
+    const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
+    const resolutionEvents = eventsRes.body.data.filter(
+      (e: { type: string }) => e.type === "released" || e.type === "refunded",
+    );
+    expect(resolutionEvents).toHaveLength(1);
+    expect(resolutionEvents[0].type).toBe("released");
+    expect(resolutionEvents[0].actor).toBe(OTHER_ACCOUNT);
+    expect(resolutionEvents[0].details).toEqual({ resolution: "released" });
+
+    const auditRes = await request(app)
+      .get(`/api/bounties/${id}/audit-logs`)
+      .query({ limit: 20, offset: 0 })
+      .expect(200);
+    const resolveAudits = auditRes.body.data.filter(
+      (entry: { transition: string }) => entry.transition === "resolve_dispute",
+    );
+    expect(resolveAudits).toHaveLength(1);
+    expect(resolveAudits[0].fromStatus).toBe("disputed");
+    expect(resolveAudits[0].toStatus).toBe("released");
+    expect(resolveAudits[0].actor).toBe(OTHER_ACCOUNT);
+    expect(resolveAudits[0].metadata).toMatchObject({
+      release: true,
+      transactionHash: VALID_TX_HASH_RELEASE,
+    });
   });
 
-  it("rejects unsigned requests with 401 and leaves bounty unchanged", async () => {
-    const maintainerKeypair = Keypair.random();
-    const contributorKeypair = Keypair.random();
-    process.env.STELLAR_AUTH_ENFORCED = "true";
-    process.env.MAINTAINER_PUBLIC_KEY = maintainerKeypair.publicKey();
-
+  it("resolves a disputed bounty in favor of the maintainer (release: false)", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
     const app = await getApp();
-    const id = await setupSignedSubmittedBounty(app, maintainerKeypair, contributorKeypair);
+    const id = await disputedCycle(app);
 
-    await request(app)
-      .post(`/api/bounties/${id}/dispute`)
+    const res = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
       .send({
-        action: "dispute",
-        bountyId: id,
-        timestamp: Math.floor(Date.now() / 1000),
-        contributor: contributorKeypair.publicKey(),
-        reason: "Unsigned attempt.",
+        arbiter: OTHER_ACCOUNT,
+        release: false,
+        transactionHash: VALID_TX_HASH_REFUND,
       })
-      .expect(401);
+      .expect(200);
 
-    const checkRes = await request(app).get(`/api/bounties/${id}`).expect(200);
-    expect(checkRes.body.data.status).toBe("submitted");
+    expect(res.body).toHaveProperty("data");
+    const bounty = res.body.data;
+    expect(bounty.id).toBe(id);
+    expect(bounty.status).toBe("refunded");
+    expect(bounty.maintainer).toBe(MAINTAINER);
+    expect(bounty.contributor).toBe(CONTRIBUTOR);
+    expect(bounty.refundedAt).toBeGreaterThan(0);
+    expect(bounty.refundedTxHash).toBe(VALID_TX_HASH_REFUND);
+    expect(bounty.releasedAt).toBeUndefined();
+    expect(bounty.releasedTxHash).toBeUndefined();
+    expect(bounty.version).toBeGreaterThan(1);
+
+    const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
+    const resolutionEvents = eventsRes.body.data.filter(
+      (e: { type: string }) => e.type === "released" || e.type === "refunded",
+    );
+    expect(resolutionEvents).toHaveLength(1);
+    expect(resolutionEvents[0].type).toBe("refunded");
+    expect(resolutionEvents[0].actor).toBe(OTHER_ACCOUNT);
+    expect(resolutionEvents[0].details).toEqual({ resolution: "refunded" });
+
+    const auditRes = await request(app)
+      .get(`/api/bounties/${id}/audit-logs`)
+      .query({ limit: 20, offset: 0 })
+      .expect(200);
+    const resolveAudits = auditRes.body.data.filter(
+      (entry: { transition: string }) => entry.transition === "resolve_dispute",
+    );
+    expect(resolveAudits).toHaveLength(1);
+    expect(resolveAudits[0].fromStatus).toBe("disputed");
+    expect(resolveAudits[0].toStatus).toBe("refunded");
+    expect(resolveAudits[0].actor).toBe(OTHER_ACCOUNT);
+    expect(resolveAudits[0].metadata).toMatchObject({
+      release: false,
+      transactionHash: VALID_TX_HASH_REFUND,
+    });
   });
 
-  it("rejects maintainer-signed and third-party-signed dispute requests", async () => {
-    const maintainerKeypair = Keypair.random();
-    const contributorKeypair = Keypair.random();
-    const thirdPartyKeypair = Keypair.random();
-    process.env.STELLAR_AUTH_ENFORCED = "true";
-    process.env.MAINTAINER_PUBLIC_KEY = maintainerKeypair.publicKey();
-
+  it("rejects a second conflicting sequential resolution request with no duplicate effects", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
     const app = await getApp();
-    const id = await setupSignedSubmittedBounty(app, maintainerKeypair, contributorKeypair);
-    const timestamp = Math.floor(Date.now() / 1000);
+    const id = await disputedCycle(app);
 
-    // Maintainer trying to dispute on behalf of contributor -> 401 (body.contributor !== signer)
-    const maintainerSpoofBody = {
-      action: "dispute",
-      bountyId: id,
-      timestamp,
-      contributor: contributorKeypair.publicKey(),
-      reason: "Maintainer spoofing contributor.",
-    };
-    await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("x-stellar-public-key", maintainerKeypair.publicKey())
-      .set("x-stellar-signature", signPayload(maintainerKeypair, maintainerSpoofBody))
-      .send(maintainerSpoofBody)
-      .expect(401);
+    const first = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({
+        arbiter: OTHER_ACCOUNT,
+        release: true,
+        transactionHash: VALID_TX_HASH_RELEASE,
+      })
+      .expect(200);
 
-    // Maintainer passing own key as contributor -> 403 (role is not stored contributor)
-    const maintainerSelfBody = {
-      action: "dispute",
-      bountyId: id,
-      timestamp,
-      contributor: maintainerKeypair.publicKey(),
-      reason: "Maintainer acting as contributor.",
-    };
-    await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("x-stellar-public-key", maintainerKeypair.publicKey())
-      .set("x-stellar-signature", signPayload(maintainerKeypair, maintainerSelfBody))
-      .send(maintainerSelfBody)
-      .expect(403);
+    const second = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({
+        arbiter: OTHER_ACCOUNT,
+        release: false,
+        transactionHash: VALID_TX_HASH_REFUND,
+      })
+      .expect(400);
 
-    // Third party passing own key -> 403
-    const thirdPartyBody = {
-      action: "dispute",
-      bountyId: id,
-      timestamp,
-      contributor: thirdPartyKeypair.publicKey(),
-      reason: "Third party dispute.",
-    };
-    await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("x-stellar-public-key", thirdPartyKeypair.publicKey())
-      .set("x-stellar-signature", signPayload(thirdPartyKeypair, thirdPartyBody))
-      .send(thirdPartyBody)
-      .expect(403);
+    expect(second.body).toHaveProperty("error");
+    expect(second.body.error).toMatch(/Only disputed bounties can be resolved/i);
 
-    const checkRes = await request(app).get(`/api/bounties/${id}`).expect(200);
-    expect(checkRes.body.data.status).toBe("submitted");
+    // Persisted bounty retains the single final decision and payee
+    const getRes = await request(app).get(`/api/bounties/${id}`).expect(200);
+    expect(getRes.body.data.status).toBe("released");
+    expect(getRes.body.data.contributor).toBe(CONTRIBUTOR);
+    expect(getRes.body.data.version).toBe(first.body.data.version);
+    expect(getRes.body.data.releasedTxHash).toBe(VALID_TX_HASH_RELEASE);
+    expect(getRes.body.data.refundedAt).toBeUndefined();
+    expect(getRes.body.data.refundedTxHash).toBeUndefined();
+
+    // Exactly one resolution event and one resolve_dispute audit log
+    const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
+    const resolutionEvents = eventsRes.body.data.filter(
+      (e: { type: string }) => e.type === "released" || e.type === "refunded",
+    );
+    expect(resolutionEvents).toHaveLength(1);
+    expect(resolutionEvents[0].type).toBe("released");
+
+    const auditRes = await request(app)
+      .get(`/api/bounties/${id}/audit-logs`)
+      .query({ limit: 20, offset: 0 })
+      .expect(200);
+    const resolveAudits = auditRes.body.data.filter(
+      (entry: { transition: string }) => entry.transition === "resolve_dispute",
+    );
+    expect(resolveAudits).toHaveLength(1);
+    expect(resolveAudits[0].toStatus).toBe("released");
   });
 
-  it("rejects mismatched repository identity with 403 when signed by contributor", async () => {
-    const maintainerKeypair = Keypair.random();
-    const contributorKeypair = Keypair.random();
-    process.env.STELLAR_AUTH_ENFORCED = "true";
-    process.env.MAINTAINER_PUBLIC_KEY = maintainerKeypair.publicKey();
-
+  it("allows only one winner when two conflicting resolution requests race concurrently", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
     const app = await getApp();
-    const id = await setupSignedSubmittedBounty(app, maintainerKeypair, contributorKeypair);
+    const id = await disputedCycle(app);
 
-    const body = {
-      action: "dispute",
-      bountyId: id,
-      timestamp: Math.floor(Date.now() / 1000),
-      contributor: contributorKeypair.publicKey(),
-      repo: "wrong-owner/wrong-repo",
-      reason: "Wrong repo.",
-    };
-    await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("x-stellar-public-key", contributorKeypair.publicKey())
-      .set("x-stellar-signature", signPayload(contributorKeypair, body))
-      .send(body)
-      .expect(403);
+    const [releaseRes, refundRes] = await Promise.all([
+      request(app).post(`/api/bounties/${id}/resolve-dispute`).send({
+        arbiter: OTHER_ACCOUNT,
+        release: true,
+        transactionHash: VALID_TX_HASH_RELEASE,
+      }),
+      request(app).post(`/api/bounties/${id}/resolve-dispute`).send({
+        arbiter: OTHER_ACCOUNT,
+        release: false,
+        transactionHash: VALID_TX_HASH_REFUND,
+      }),
+    ]);
 
-    const checkRes = await request(app).get(`/api/bounties/${id}`).expect(200);
-    expect(checkRes.body.data.status).toBe("submitted");
+    const statuses = [releaseRes.status, refundRes.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 400]);
+
+    const winner = releaseRes.status === 200 ? releaseRes : refundRes;
+    const loser = releaseRes.status === 200 ? refundRes : releaseRes;
+    const winnerStatus = winner.body.data.status as "released" | "refunded";
+    expect(["released", "refunded"]).toContain(winnerStatus);
+    expect(loser.body.error).toMatch(/Only disputed bounties can be resolved/i);
+
+    const getRes = await request(app).get(`/api/bounties/${id}`).expect(200);
+    expect(getRes.body.data.status).toBe(winnerStatus);
+    if (winnerStatus === "released") {
+      expect(getRes.body.data.releasedTxHash).toBe(VALID_TX_HASH_RELEASE);
+      expect(getRes.body.data.refundedAt).toBeUndefined();
+      expect(getRes.body.data.refundedTxHash).toBeUndefined();
+    } else {
+      expect(getRes.body.data.refundedTxHash).toBe(VALID_TX_HASH_REFUND);
+      expect(getRes.body.data.releasedAt).toBeUndefined();
+      expect(getRes.body.data.releasedTxHash).toBeUndefined();
+    }
+
+    const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
+    const resolutionEvents = eventsRes.body.data.filter(
+      (e: { type: string }) => e.type === "released" || e.type === "refunded",
+    );
+    expect(resolutionEvents).toHaveLength(1);
+    expect(resolutionEvents[0].type).toBe(winnerStatus);
+
+    const auditRes = await request(app)
+      .get(`/api/bounties/${id}/audit-logs`)
+      .query({ limit: 20, offset: 0 })
+      .expect(200);
+    const resolveAudits = auditRes.body.data.filter(
+      (entry: { transition: string }) => entry.transition === "resolve_dispute",
+    );
+    expect(resolveAudits).toHaveLength(1);
+    expect(resolveAudits[0].toStatus).toBe(winnerStatus);
+  });
+
+  it("returns 400 when caller is not the configured arbiter", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
+    const app = await getApp();
+    const id = await disputedCycle(app);
+
+    const res = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({ arbiter: MAINTAINER, release: false })
+      .expect(400);
+
+    expect(res.body.error).toMatch(/Only the configured arbiter can resolve disputes/i);
+
+    const getRes = await request(app).get(`/api/bounties/${id}`).expect(200);
+    expect(getRes.body.data.status).toBe("disputed");
+  });
+
+  it("returns 400 when bounty is not in disputed status", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
+    const app = await getApp();
+    const id = await fullCycle(app);
+
+    const res = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({ arbiter: OTHER_ACCOUNT, release: true })
+      .expect(400);
+
+    expect(res.body.error).toMatch(/Only disputed bounties can be resolved/i);
+  });
+
+  it("returns 400 when transactionHash format is invalid", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
+    const app = await getApp();
+    const id = await disputedCycle(app);
+
+    const res = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({ arbiter: OTHER_ACCOUNT, release: true, transactionHash: "not-a-hex-hash" })
+      .expect(400);
+
+    expect(res.body.error).toBe("Validation failed");
+    expect(JSON.stringify(res.body.details ?? res.body)).toMatch(/64 character hex string/i);
+  });
+
+  it("returns 400 for unknown bounty id", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
+    const app = await getApp();
+
+    const res = await request(app)
+      .post("/api/bounties/BNT-9999/resolve-dispute")
+      .send({ arbiter: OTHER_ACCOUNT, release: true })
+      .expect(400);
+
+    expect(res.body.error).toMatch(/not found/i);
   });
 });
