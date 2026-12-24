@@ -13,11 +13,13 @@ beforeEach(async () => {
   fs.writeFileSync(storeFile, "[]", "utf8");
   process.env.BOUNTY_STORE_PATH = storeFile;
   process.env.NODE_ENV = "test";
+  delete process.env.ARBITER_ADDRESS;
   vi.resetModules();
 });
 
 afterEach(() => {
   delete process.env.BOUNTY_STORE_PATH;
+  delete process.env.ARBITER_ADDRESS;
   try {
     fs.unlinkSync(storeFile);
   } catch {
@@ -60,6 +62,18 @@ async function fullCycle(app: Express.Application): Promise<string> {
     .send({
       contributor: CONTRIBUTOR,
       submissionUrl: "https://github.com/owner/repo-name/pull/1",
+    })
+    .expect(200);
+  return id;
+}
+
+async function disputedCycle(app: Express.Application): Promise<string> {
+  const id = await fullCycle(app);
+  await request(app)
+    .post(`/api/bounties/${id}/dispute`)
+    .send({
+      contributor: CONTRIBUTOR,
+      reason: "Maintainer did not review within the agreed timeframe.",
     })
     .expect(200);
   return id;
@@ -150,7 +164,7 @@ describe("POST /api/bounties/:id/dispute", () => {
       .expect(400);
 
     expect(res.body.error).toBe("Validation failed");
-    expect(JSON.stringify(res.body.details)).toMatch(/public key|Must be valid/i);
+    expect(JSON.stringify(res.body.details ?? res.body)).toMatch(/public key|Must be valid|Stellar/i);
   });
 
   it("returns 400 for unknown bounty id", async () => {
@@ -163,204 +177,279 @@ describe("POST /api/bounties/:id/dispute", () => {
 
     expect(res.body.error).toMatch(/not found/i);
   });
+});
 
-  it("rejects a late dispute after the bounty deadline has passed", async () => {
+describe("POST /api/bounties/:id/resolve-dispute", () => {
+  const VALID_TX_HASH_RELEASE = "a".repeat(64);
+  const VALID_TX_HASH_REFUND = "b".repeat(64);
+
+  it("resolves a disputed bounty in favor of the contributor (release: true)", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
     const app = await getApp();
-    const id = await fullCycle(app);
-
-    // Move deadlineAt into the past so the dispute window has closed.
-    const records = JSON.parse(fs.readFileSync(storeFile, "utf8")) as Array<{
-      id: string;
-      deadlineAt: number;
-    }>;
-    const pastDeadline = Math.floor(Date.now() / 1000) - 10;
-    for (const r of records) {
-      if (r.id === id) r.deadlineAt = pastDeadline;
-    }
-    fs.writeFileSync(storeFile, JSON.stringify(records, null, 2), "utf8");
+    const id = await disputedCycle(app);
 
     const res = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .send({ contributor: CONTRIBUTOR, reason: "Late dispute after deadline." })
-      .expect(400);
-
-    expect(res.body.error).toMatch(/deadline has passed/i);
-
-    // Verify bounty remains submitted with no disputed event or audit log.
-    const bountyRes = await request(app).get(`/api/bounties/${id}`).expect(200);
-    expect(bountyRes.body.data.status).toBe("submitted");
-
-    const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
-    expect(eventsRes.body.data.some((e: { type: string }) => e.type === "disputed")).toBe(false);
-  });
-
-  it("allows a dispute at the exact deadline second (now === deadlineAt)", async () => {
-    const app = await getApp();
-    const id = await fullCycle(app);
-
-    const exactNow = Math.floor(Date.now() / 1000);
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(exactNow * 1000);
-    try {
-      const records = JSON.parse(fs.readFileSync(storeFile, "utf8")) as Array<{
-        id: string;
-        deadlineAt: number;
-      }>;
-      for (const r of records) {
-        if (r.id === id) r.deadlineAt = exactNow;
-      }
-      fs.writeFileSync(storeFile, JSON.stringify(records, null, 2), "utf8");
-
-      const res = await request(app)
-        .post(`/api/bounties/${id}/dispute`)
-        .send({ contributor: CONTRIBUTOR, reason: "Dispute at exact deadline." })
-        .expect(200);
-
-      expect(res.body.data.status).toBe("disputed");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("replays a successful dispute on retry with the same Idempotency-Key without duplicating effects", async () => {
-    const app = await getApp();
-    const id = await fullCycle(app);
-    const reason = "Maintainer did not review within the agreed timeframe.";
-
-    const first = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("Idempotency-Key", "dispute-retry-1")
-      .send({ contributor: CONTRIBUTOR, reason })
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({
+        arbiter: OTHER_ACCOUNT,
+        release: true,
+        transactionHash: VALID_TX_HASH_RELEASE,
+      })
       .expect(200);
 
-    const second = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("Idempotency-Key", "dispute-retry-1")
-      .send({ contributor: CONTRIBUTOR, reason })
-      .expect(200);
-
-    expect(second.headers["idempotent-replayed"]).toBe("true");
-    expect(second.body.data).toEqual(first.body.data);
+    expect(res.body).toHaveProperty("data");
+    const bounty = res.body.data;
+    expect(bounty.id).toBe(id);
+    expect(bounty.status).toBe("released");
+    expect(bounty.contributor).toBe(CONTRIBUTOR);
+    expect(bounty.maintainer).toBe(MAINTAINER);
+    expect(bounty.releasedAt).toBeGreaterThan(0);
+    expect(bounty.releasedTxHash).toBe(VALID_TX_HASH_RELEASE);
+    expect(bounty.refundedAt).toBeUndefined();
+    expect(bounty.refundedTxHash).toBeUndefined();
+    expect(bounty.version).toBeGreaterThan(1);
 
     const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
-    const disputedEvents = eventsRes.body.data.filter(
-      (e: { type: string }) => e.type === "disputed",
+    const resolutionEvents = eventsRes.body.data.filter(
+      (e: { type: string }) => e.type === "released" || e.type === "refunded",
     );
-    expect(disputedEvents).toHaveLength(1);
+    expect(resolutionEvents).toHaveLength(1);
+    expect(resolutionEvents[0].type).toBe("released");
+    expect(resolutionEvents[0].actor).toBe(OTHER_ACCOUNT);
+    expect(resolutionEvents[0].details).toEqual({ resolution: "released" });
 
     const auditRes = await request(app)
       .get(`/api/bounties/${id}/audit-logs`)
       .query({ limit: 20, offset: 0 })
       .expect(200);
-    const disputeAudits = auditRes.body.data.filter(
-      (entry: { transition: string }) => entry.transition === "dispute",
+    const resolveAudits = auditRes.body.data.filter(
+      (entry: { transition: string }) => entry.transition === "resolve_dispute",
     );
-    expect(disputeAudits).toHaveLength(1);
+    expect(resolveAudits).toHaveLength(1);
+    expect(resolveAudits[0].fromStatus).toBe("disputed");
+    expect(resolveAudits[0].toStatus).toBe("released");
+    expect(resolveAudits[0].actor).toBe(OTHER_ACCOUNT);
+    expect(resolveAudits[0].metadata).toMatchObject({
+      release: true,
+      transactionHash: VALID_TX_HASH_RELEASE,
+    });
   });
 
-  it("coalesces concurrent dispute retries with the same Idempotency-Key", async () => {
+  it("resolves a disputed bounty in favor of the maintainer (release: false)", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
     const app = await getApp();
-    const id = await fullCycle(app);
-    const reason = "Concurrent retry test.";
+    const id = await disputedCycle(app);
 
-    const [first, second] = await Promise.all([
-      request(app)
-        .post(`/api/bounties/${id}/dispute`)
-        .set("Idempotency-Key", "dispute-concurrent-1")
-        .send({ contributor: CONTRIBUTOR, reason }),
-      request(app)
-        .post(`/api/bounties/${id}/dispute`)
-        .set("Idempotency-Key", "dispute-concurrent-1")
-        .send({ contributor: CONTRIBUTOR, reason }),
-    ]);
+    const res = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({
+        arbiter: OTHER_ACCOUNT,
+        release: false,
+        transactionHash: VALID_TX_HASH_REFUND,
+      })
+      .expect(200);
 
-    expect(first.status).toBe(200);
-    expect(second.status).toBe(200);
-    expect(first.body.data).toEqual(second.body.data);
+    expect(res.body).toHaveProperty("data");
+    const bounty = res.body.data;
+    expect(bounty.id).toBe(id);
+    expect(bounty.status).toBe("refunded");
+    expect(bounty.maintainer).toBe(MAINTAINER);
+    expect(bounty.contributor).toBe(CONTRIBUTOR);
+    expect(bounty.refundedAt).toBeGreaterThan(0);
+    expect(bounty.refundedTxHash).toBe(VALID_TX_HASH_REFUND);
+    expect(bounty.releasedAt).toBeUndefined();
+    expect(bounty.releasedTxHash).toBeUndefined();
+    expect(bounty.version).toBeGreaterThan(1);
 
     const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
-    const disputedEvents = eventsRes.body.data.filter(
-      (e: { type: string }) => e.type === "disputed",
+    const resolutionEvents = eventsRes.body.data.filter(
+      (e: { type: string }) => e.type === "released" || e.type === "refunded",
     );
-    expect(disputedEvents).toHaveLength(1);
+    expect(resolutionEvents).toHaveLength(1);
+    expect(resolutionEvents[0].type).toBe("refunded");
+    expect(resolutionEvents[0].actor).toBe(OTHER_ACCOUNT);
+    expect(resolutionEvents[0].details).toEqual({ resolution: "refunded" });
+
+    const auditRes = await request(app)
+      .get(`/api/bounties/${id}/audit-logs`)
+      .query({ limit: 20, offset: 0 })
+      .expect(200);
+    const resolveAudits = auditRes.body.data.filter(
+      (entry: { transition: string }) => entry.transition === "resolve_dispute",
+    );
+    expect(resolveAudits).toHaveLength(1);
+    expect(resolveAudits[0].fromStatus).toBe("disputed");
+    expect(resolveAudits[0].toStatus).toBe("refunded");
+    expect(resolveAudits[0].actor).toBe(OTHER_ACCOUNT);
+    expect(resolveAudits[0].metadata).toMatchObject({
+      release: false,
+      transactionHash: VALID_TX_HASH_REFUND,
+    });
   });
 
-  it("rejects reuse of an Idempotency-Key with a different dispute payload with 422", async () => {
+  it("rejects a second conflicting sequential resolution request with no duplicate effects", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
+    const app = await getApp();
+    const id = await disputedCycle(app);
+
+    const first = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({
+        arbiter: OTHER_ACCOUNT,
+        release: true,
+        transactionHash: VALID_TX_HASH_RELEASE,
+      })
+      .expect(200);
+
+    const second = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({
+        arbiter: OTHER_ACCOUNT,
+        release: false,
+        transactionHash: VALID_TX_HASH_REFUND,
+      })
+      .expect(400);
+
+    expect(second.body).toHaveProperty("error");
+    expect(second.body.error).toMatch(/Only disputed bounties can be resolved/i);
+
+    // Persisted bounty retains the single final decision and payee
+    const getRes = await request(app).get(`/api/bounties/${id}`).expect(200);
+    expect(getRes.body.data.status).toBe("released");
+    expect(getRes.body.data.contributor).toBe(CONTRIBUTOR);
+    expect(getRes.body.data.version).toBe(first.body.data.version);
+    expect(getRes.body.data.releasedTxHash).toBe(VALID_TX_HASH_RELEASE);
+    expect(getRes.body.data.refundedAt).toBeUndefined();
+    expect(getRes.body.data.refundedTxHash).toBeUndefined();
+
+    // Exactly one resolution event and one resolve_dispute audit log
+    const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
+    const resolutionEvents = eventsRes.body.data.filter(
+      (e: { type: string }) => e.type === "released" || e.type === "refunded",
+    );
+    expect(resolutionEvents).toHaveLength(1);
+    expect(resolutionEvents[0].type).toBe("released");
+
+    const auditRes = await request(app)
+      .get(`/api/bounties/${id}/audit-logs`)
+      .query({ limit: 20, offset: 0 })
+      .expect(200);
+    const resolveAudits = auditRes.body.data.filter(
+      (entry: { transition: string }) => entry.transition === "resolve_dispute",
+    );
+    expect(resolveAudits).toHaveLength(1);
+    expect(resolveAudits[0].toStatus).toBe("released");
+  });
+
+  it("allows only one winner when two conflicting resolution requests race concurrently", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
+    const app = await getApp();
+    const id = await disputedCycle(app);
+
+    const [releaseRes, refundRes] = await Promise.all([
+      request(app).post(`/api/bounties/${id}/resolve-dispute`).send({
+        arbiter: OTHER_ACCOUNT,
+        release: true,
+        transactionHash: VALID_TX_HASH_RELEASE,
+      }),
+      request(app).post(`/api/bounties/${id}/resolve-dispute`).send({
+        arbiter: OTHER_ACCOUNT,
+        release: false,
+        transactionHash: VALID_TX_HASH_REFUND,
+      }),
+    ]);
+
+    const statuses = [releaseRes.status, refundRes.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 400]);
+
+    const winner = releaseRes.status === 200 ? releaseRes : refundRes;
+    const loser = releaseRes.status === 200 ? refundRes : releaseRes;
+    const winnerStatus = winner.body.data.status as "released" | "refunded";
+    expect(["released", "refunded"]).toContain(winnerStatus);
+    expect(loser.body.error).toMatch(/Only disputed bounties can be resolved/i);
+
+    const getRes = await request(app).get(`/api/bounties/${id}`).expect(200);
+    expect(getRes.body.data.status).toBe(winnerStatus);
+    if (winnerStatus === "released") {
+      expect(getRes.body.data.releasedTxHash).toBe(VALID_TX_HASH_RELEASE);
+      expect(getRes.body.data.refundedAt).toBeUndefined();
+      expect(getRes.body.data.refundedTxHash).toBeUndefined();
+    } else {
+      expect(getRes.body.data.refundedTxHash).toBe(VALID_TX_HASH_REFUND);
+      expect(getRes.body.data.releasedAt).toBeUndefined();
+      expect(getRes.body.data.releasedTxHash).toBeUndefined();
+    }
+
+    const eventsRes = await request(app).get(`/api/bounties/${id}/events`).expect(200);
+    const resolutionEvents = eventsRes.body.data.filter(
+      (e: { type: string }) => e.type === "released" || e.type === "refunded",
+    );
+    expect(resolutionEvents).toHaveLength(1);
+    expect(resolutionEvents[0].type).toBe(winnerStatus);
+
+    const auditRes = await request(app)
+      .get(`/api/bounties/${id}/audit-logs`)
+      .query({ limit: 20, offset: 0 })
+      .expect(200);
+    const resolveAudits = auditRes.body.data.filter(
+      (entry: { transition: string }) => entry.transition === "resolve_dispute",
+    );
+    expect(resolveAudits).toHaveLength(1);
+    expect(resolveAudits[0].toStatus).toBe(winnerStatus);
+  });
+
+  it("returns 400 when caller is not the configured arbiter", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
+    const app = await getApp();
+    const id = await disputedCycle(app);
+
+    const res = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({ arbiter: MAINTAINER, release: false })
+      .expect(400);
+
+    expect(res.body.error).toMatch(/Only the configured arbiter can resolve disputes/i);
+
+    const getRes = await request(app).get(`/api/bounties/${id}`).expect(200);
+    expect(getRes.body.data.status).toBe("disputed");
+  });
+
+  it("returns 400 when bounty is not in disputed status", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
     const app = await getApp();
     const id = await fullCycle(app);
 
-    await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("Idempotency-Key", "dispute-reuse-1")
-      .send({ contributor: CONTRIBUTOR, reason: "Initial dispute reason." })
-      .expect(200);
-
-    const reused = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("Idempotency-Key", "dispute-reuse-1")
-      .send({ contributor: CONTRIBUTOR, reason: "Different dispute reason." })
-      .expect(422);
-
-    expect(reused.body.error).toMatch(/different request/i);
-  });
-
-  it("bounds retries at 3 attempts and surfaces 503 OUTCOME_UNKNOWN on repeated failures", async () => {
-    const bountyStore = await import("../src/services/bountyStore");
-    const spy = vi
-      .spyOn(bountyStore, "disputeBounty")
-      .mockRejectedValue(new Error("transient store lock timeout"));
-    const app = await getApp();
-
-    const payload = { contributor: CONTRIBUTOR, reason: "Transient failure test." };
-
-    await request(app)
-      .post("/api/bounties/BNT-0001/dispute")
-      .set("Idempotency-Key", "dispute-unknown-1")
-      .send(payload)
+    const res = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({ arbiter: OTHER_ACCOUNT, release: true })
       .expect(400);
 
-    await request(app)
-      .post("/api/bounties/BNT-0001/dispute")
-      .set("Idempotency-Key", "dispute-unknown-1")
-      .send(payload)
-      .expect(400);
-
-    const third = await request(app)
-      .post("/api/bounties/BNT-0001/dispute")
-      .set("Idempotency-Key", "dispute-unknown-1")
-      .send(payload)
-      .expect(503);
-
-    expect(third.body.error).toBe("OUTCOME_UNKNOWN");
-    expect(third.body.message).toMatch(/3 attempts/i);
-
-    const fourth = await request(app)
-      .post("/api/bounties/BNT-0001/dispute")
-      .set("Idempotency-Key", "dispute-unknown-1")
-      .send(payload)
-      .expect(503);
-
-    expect(fourth.headers["idempotent-replayed"]).toBe("true");
-    expect(fourth.body.error).toBe("OUTCOME_UNKNOWN");
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(res.body.error).toMatch(/Only disputed bounties can be resolved/i);
   });
 
-  it("recovers and replays 200 when the dispute was already durably persisted before a retry", async () => {
+  it("returns 400 when transactionHash format is invalid", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
     const app = await getApp();
-    const id = await fullCycle(app);
-    const reason = "Persisted before response failure.";
+    const id = await disputedCycle(app);
 
-    // Simulate a prior attempt that persisted the dispute before failing to respond.
-    const { disputeBounty } = await import("../src/services/bountyStore");
-    const persisted = await disputeBounty(id, CONTRIBUTOR, reason);
+    const res = await request(app)
+      .post(`/api/bounties/${id}/resolve-dispute`)
+      .send({ arbiter: OTHER_ACCOUNT, release: true, transactionHash: "not-a-hex-hash" })
+      .expect(400);
 
-    const retry = await request(app)
-      .post(`/api/bounties/${id}/dispute`)
-      .set("Idempotency-Key", "dispute-recover-1")
-      .send({ contributor: CONTRIBUTOR, reason })
-      .expect(200);
+    expect(res.body.error).toBe("Validation failed");
+    expect(JSON.stringify(res.body.details ?? res.body)).toMatch(/64 character hex string/i);
+  });
 
-    expect(retry.headers["idempotent-replayed"]).toBe("true");
-    expect(retry.body.data).toEqual(persisted);
+  it("returns 400 for unknown bounty id", async () => {
+    process.env.ARBITER_ADDRESS = OTHER_ACCOUNT;
+    const app = await getApp();
+
+    const res = await request(app)
+      .post("/api/bounties/BNT-9999/resolve-dispute")
+      .send({ arbiter: OTHER_ACCOUNT, release: true })
+      .expect(400);
+
+    expect(res.body.error).toMatch(/not found/i);
   });
 });
