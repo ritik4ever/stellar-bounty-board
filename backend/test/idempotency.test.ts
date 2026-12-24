@@ -471,7 +471,7 @@ describe('POST /api/bounties idempotency (#1194)', () => {
     expect(list.body.total).toBe(2);
   });
 
-  it('keeps same-issue bounties in different tokens independent when keys differ', async () => {
+  it('rejects a same-issue bounty in a different token with 409 even when keys differ (#1820)', async () => {
     const app = await getApp();
 
     const xlm = await request(app)
@@ -484,15 +484,13 @@ describe('POST /api/bounties idempotency (#1194)', () => {
       .post('/api/bounties')
       .set('Idempotency-Key', `create-usdc-${randomUUID()}`)
       .send({ ...validCreateBody, tokenSymbol: 'USDC' })
-      .expect(201);
+      .expect(409);
 
-    expect(usdc.body.data.id).not.toBe(xlm.body.data.id);
-    expect(usdc.body.data.repo).toBe(xlm.body.data.repo);
-    expect(usdc.body.data.issueNumber).toBe(xlm.body.data.issueNumber);
-    expect(usdc.body.data.tokenSymbol).toBe('USDC');
+    expect(usdc.body.code).toBe('BOUNTY_ISSUE_TOKEN_CONFLICT');
+    expect(usdc.body.existingBounty.id).toBe(xlm.body.data.id);
 
     const list = await request(app).get('/api/bounties').expect(200);
-    expect(list.body.total).toBe(2);
+    expect(list.body.total).toBe(1);
   });
 
   it('creates a new bounty when no idempotency key is supplied', async () => {

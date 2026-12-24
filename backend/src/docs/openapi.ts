@@ -358,7 +358,8 @@ registry.registerPath({
     "Requires an allowlisted Stellar maintainer key, matching `x-stellar-public-key`, `body.maintainer`, and a signature over the repository, issue number, amount, token symbol, and deadline. " +
     "Rate-limited to **5 requests per IP per minute**. " +
     "The `deadlineAt` timestamp is computed as `now + deadlineDays * 86400`. " +
-    "An optional `Idempotency-Key` header replays the original response for an identical request from the same maintainer; reusing the key with a different request returns 422.",
+    "An optional `Idempotency-Key` header replays the original response for an identical request from the same maintainer; reusing the key with a different request returns 422. " +
+    "If an active bounty already links the same `repo` + `issueNumber` under a different `tokenSymbol`, the request is rejected with `409` (`BOUNTY_ISSUE_TOKEN_CONFLICT`) and the response names the existing bounty and its funding token/amount, preserving one traceable funding state per linked issue. Same-token duplicates, and re-creation after the existing bounty reaches a terminal status, remain allowed.",
   request: {
     headers: z.object({
       "Idempotency-Key": z.string().optional().openapi({
@@ -371,6 +372,9 @@ registry.registerPath({
     201: bountyDataResponse("Bounty created successfully."),
     400: errorResponse("Validation failed — see `error` field for details."),
     401: errorResponse("Maintainer signature is missing, invalid, or not authorized."),
+    409: errorResponse(
+      "An active bounty already links this repo+issue under a different token (`BOUNTY_ISSUE_TOKEN_CONFLICT`); `existingBounty` identifies it and its funding state."
+    ),
     500: errorResponse("Server maintainer public key configuration is missing."),
     422: errorResponse("Idempotency-Key was already used with a different request."),
   },

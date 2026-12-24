@@ -116,3 +116,47 @@ export function wrapServiceError(
     statusCode,
   });
 }
+
+export interface DuplicateBountyIssueTokenOptions {
+  existingBountyId: string;
+  repo: string;
+  issueNumber: number;
+  existingTokenSymbol: string;
+  requestedTokenSymbol: string;
+  existingStatus: string;
+  existingAmount: number;
+}
+
+/**
+ * Create-bounty boundary (#1820): an active bounty already links this
+ * repo+issue under a different token. Rejecting with 409 preserves exactly
+ * one traceable funding token for the linked issue instead of silently
+ * splitting funding state across tokens. Same-token duplicates and
+ * re-creation after a terminal status remain allowed.
+ */
+export class DuplicateBountyIssueTokenError extends Error {
+  readonly statusCode = 409;
+  readonly code = 'BOUNTY_ISSUE_TOKEN_CONFLICT';
+  readonly existingBountyId: string;
+  readonly repo: string;
+  readonly issueNumber: number;
+  readonly existingTokenSymbol: string;
+  readonly requestedTokenSymbol: string;
+  readonly existingStatus: string;
+  readonly existingAmount: number;
+
+  constructor(options: DuplicateBountyIssueTokenOptions) {
+    super(
+      `An active bounty (${options.existingBountyId}) already exists for ${options.repo}#${options.issueNumber} ` +
+        `funded in ${options.existingTokenSymbol}; creating another in ${options.requestedTokenSymbol} would split its funding state.`
+    );
+    this.name = 'DuplicateBountyIssueTokenError';
+    this.existingBountyId = options.existingBountyId;
+    this.repo = options.repo;
+    this.issueNumber = options.issueNumber;
+    this.existingTokenSymbol = options.existingTokenSymbol;
+    this.requestedTokenSymbol = options.requestedTokenSymbol;
+    this.existingStatus = options.existingStatus;
+    this.existingAmount = options.existingAmount;
+  }
+}

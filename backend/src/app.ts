@@ -96,6 +96,7 @@ import {
 } from './middleware/errors';
 import {
   BountyTransitionConflictError,
+  DuplicateBountyIssueTokenError,
   ServiceDependencyError,
   wrapServiceError,
 } from './services/errors';
@@ -766,6 +767,36 @@ export function sendError(res: Response, req: Request, error: unknown, statusCod
     return;
   }
 
+  if (error instanceof DuplicateBountyIssueTokenError) {
+    log.warn(
+      {
+        code: error.code,
+        existingBountyId: error.existingBountyId,
+        repo: error.repo,
+        issueNumber: error.issueNumber,
+        existingTokenSymbol: error.existingTokenSymbol,
+        requestedTokenSymbol: error.requestedTokenSymbol,
+        requestId,
+      },
+      'bounty_issue_token_conflict'
+    );
+    res.status(error.statusCode).json({
+      error: error.message,
+      code: error.code,
+      existingBounty: {
+        id: error.existingBountyId,
+        repo: error.repo,
+        issueNumber: error.issueNumber,
+        status: error.existingStatus,
+        tokenSymbol: error.existingTokenSymbol,
+        amount: error.existingAmount,
+      },
+      requestedTokenSymbol: error.requestedTokenSymbol,
+      requestId,
+    });
+    return;
+  }
+
   if (error instanceof MiddlewareDependencyError) {
     log.error(
       {
@@ -1320,7 +1351,11 @@ app.post(
       const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
       const execute = async () => ({
         status: 201,
-        body: { data: await createBounty(req.body) },
+        body: {
+          data: await createBounty(req.body, {
+            rejectDuplicateIssueWithDistinctToken: true,
+          }),
+        },
       });
 
       if (!key) {
