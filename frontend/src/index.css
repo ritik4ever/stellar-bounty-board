@@ -67,6 +67,27 @@ a {
   text-decoration: none;
 }
 
+/* Keep new board guidance/recovery copy readable in both themes (WCAG AA). */
+[data-testid='filters-status'],
+[data-testid='filters-sort'],
+[data-testid='filters-query'],
+[data-testid='filters-visible-count'],
+[data-testid='board-filters-summary'],
+[data-testid='board-filters-summary'] *,
+[data-testid='board-filters-hint'],
+[data-testid='board-filters-hint'] *,
+[data-testid='pagination-boundary'],
+[data-testid='pagination-boundary'] *,
+[data-testid='empty-state-details'],
+.empty-state__details,
+[data-testid*='stale'],
+[data-testid*='stale'] *,
+[class*='stale'],
+[class*='stale'] * {
+  color: var(--ink) !important;
+  opacity: 1 !important;
+}
+
 .primary-link:focus-visible,
 .secondary-link:focus-visible,
 .primary-button:focus-visible,
