@@ -117,7 +117,7 @@ test('create, reserve and submit use deterministic API fixtures', async ({ page 
   await expect.poll(() => fake.bounties[0]?.status).toBe('reserved');
 
   await page.getByTestId('action-button-submit').first().click();
-  await page.getByLabel('Pull request or demo URL *').fill('https://github.com/local/seed-fixtures/pull/9599');
+  await page.getByLabel(/pull request url/i).fill('https://github.com/local/seed-fixtures/pull/9599');
   for (const name of ['PR is linked to the correct issue', 'PR description explains the changes', 'All CI checks pass']) {
     await page.getByRole('checkbox', { name }).click();
   }

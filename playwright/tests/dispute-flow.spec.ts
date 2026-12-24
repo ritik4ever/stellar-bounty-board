@@ -32,7 +32,7 @@ test('full dispute raise to arbiter resolve flow updates UI and final status', a
 
   await page.getByRole('button', { name: 'Submit' }).first().click();
   await page.getByPlaceholder('G... (56 chars)').fill(CONTRIBUTOR);
-  await page.getByPlaceholder('https://github.com/owner/repo/pull/123').fill('https://github.com/ritik4ever/stellar-bounty-board/pull/2');
+  await page.getByLabel(/pull request url/i).fill('https://github.com/ritik4ever/stellar-bounty-board/pull/2');
   await page.getByRole('button', { name: 'Submit work' }).click();
   await expect(page.getByText('Submitted')).toBeVisible();
 

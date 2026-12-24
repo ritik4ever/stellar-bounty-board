@@ -982,6 +982,32 @@ select {
 .bounty-detail {
   max-width: 980px;
   margin: 0 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.bounty-detail__content,
+.bounty-detail .panel-header > div,
+.bounty-detail__hero > div,
+.bounty-detail .meta-grid--detail > div {
+  min-width: 0;
+}
+
+.bounty-detail .panel-header h2,
+.bounty-detail .bounty-summary,
+.bounty-detail .status-helper,
+.bounty-detail .inline-link,
+.bounty-detail .submission-link {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.bounty-detail .panel-header__actions button,
+.bounty-detail .action-row button {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.25;
 }
 
 .bounty-detail__content {
@@ -1492,12 +1518,44 @@ select {
   color: #893f36;
 }
 
+.submission-callout {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .submission-link {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  color: #0d4736;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
+.submission-link__label {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: #0d4736;
-  margin-top: 4px;
+}
+
+.submission-link__url {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
 }
 
 /* ---- Skeleton loading cards ---- */
@@ -1723,9 +1781,14 @@ select {
   background: var(--surface-strong);
   box-shadow: 0 32px 100px rgba(60, 43, 17, 0.22);
   max-width: 540px;
-  width: calc(100% - 32px);
-  max-height: calc(100vh - 48px);
+  width: min(540px, calc(100% - 16px));
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .submission-modal::backdrop {
@@ -1735,21 +1798,55 @@ select {
 
 .submission-modal__inner {
   position: relative;
-  padding: 28px;
+  padding: clamp(16px, 4vw, 28px);
   display: grid;
-  gap: 18px;
+  gap: clamp(12px, 3vw, 18px);
+  min-width: 0;
 }
 
 .submission-modal__header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+  min-width: 0;
+}
+
+.submission-modal__header > div {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .submission-modal__header h2 {
   margin: 6px 0 0;
   font-size: 1.4rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.submission-modal__header .modal-close-btn {
+  position: static;
+  flex: 0 0 auto;
+}
+
+.submission-modal input,
+.submission-modal textarea {
+  min-width: 0;
+  max-width: 100%;
+  font-size: max(16px, 1rem);
+}
+
+.submission-modal .field-hint,
+.submission-modal .field-error {
+  font-size: max(12px, 0.75rem);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.submission-modal :is(input, textarea, button, .checklist-item) {
+  scroll-margin-block: 16px;
 }
 
 .modal-close-btn {
@@ -1780,19 +1877,86 @@ select {
   margin: 0;
   color: var(--muted);
   line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.submission-modal .error-banner {
+  margin-bottom: 0;
+  min-width: 0;
+  max-width: 100%;
+  padding: clamp(10px, 3vw, 14px) clamp(12px, 3vw, 18px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.submission-modal__summary {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.45);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+[data-theme='dark'] .submission-modal__summary {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.submission-modal__summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.submission-modal__summary dt {
+  flex: 0 0 auto;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: max(11px, 0.6875rem);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.submission-modal__summary dd {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .submission-modal__form {
   display: grid;
   gap: 14px;
+  min-width: 0;
+}
+
+.submission-modal__form > label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .checklist-fieldset {
   border: 1px solid rgba(54, 63, 59, 0.12);
   border-radius: 18px;
-  padding: 16px;
+  padding: clamp(12px, 3vw, 16px);
   display: grid;
   gap: 12px;
+  min-width: 0;
 }
 
 .checklist-fieldset legend {
@@ -1807,17 +1971,23 @@ select {
 .checklist-item {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .checklist-item__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: none;
   padding: 0;
   cursor: pointer;
   color: var(--muted);
   flex-shrink: 0;
-  margin-top: 2px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -10px 0;
   transition: color 140ms ease;
 }
 
@@ -1832,7 +2002,11 @@ select {
 
 .checklist-item__text {
   display: grid;
+  flex: 1 1 auto;
   gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .checklist-item__text label {
@@ -1852,6 +2026,14 @@ select {
   justify-content: flex-end;
   flex-wrap: wrap;
   margin-top: 4px;
+  min-width: 0;
+}
+
+.submission-modal__actions button {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.25;
 }
 
 @media (max-width: 480px) {
@@ -1894,6 +2076,7 @@ select {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+  padding-right: 48px;
 }
 
 .disconnect-modal__header h2 {
@@ -2924,8 +3107,10 @@ select {
   .recommendation-footer,
   .github-issue-card,
   .bounty-detail,
+  .submission-callout,
   .modal-dialog,
   .submission-modal,
+  .submission-modal__summary,
   .disconnect-modal,
   .bulk-toolbar,
   .bulk-results {
@@ -2953,6 +3138,7 @@ select {
   .github-issue-card__retry-btn,
   .github-issue-card__error-link,
   .copy-button,
+  .submission-link,
   .tab-item,
   .pagination-btn,
   .modal-close-btn,
@@ -2984,6 +3170,7 @@ select {
   .github-issue-card__title,
   .github-issue-card__repo,
   .meta-grid--detail .copy-row,
+  .meta-grid--detail .copy-row--wrap,
   .issue-summary,
   .reason-tag,
   .recommendation-explanation,
@@ -3008,6 +3195,7 @@ select {
   .github-issue-card__repo:focus-visible,
   .meta-grid--detail .copy-row:hover,
   .meta-grid--detail .copy-row:focus-visible,
+  .meta-grid--detail .copy-row:focus-within,
   .reason-tag:hover,
   .reason-tag:focus-visible,
   .address-chip:hover,
@@ -3016,6 +3204,17 @@ select {
   .stellar-address:focus-visible {
     white-space: normal;
     word-break: break-all;
+    overflow-wrap: anywhere;
+  }
+
+  .meta-grid--detail .copy-row--wrap,
+  .meta-grid--detail .copy-row--wrap:hover,
+  .meta-grid--detail .copy-row--wrap:focus-visible,
+  .meta-grid--detail .copy-row--wrap:focus-within {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    word-break: break-word;
     overflow-wrap: anywhere;
   }
 
@@ -3133,6 +3332,18 @@ select {
   .meta-grid--detail {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+
+  .action-row--detail {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .action-row--detail > *,
+  .action-row--detail button,
+  .action-row--detail a {
+    width: 100%;
+    justify-content: center;
   }
 }
 
