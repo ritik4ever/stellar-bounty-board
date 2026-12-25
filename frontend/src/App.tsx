@@ -36,8 +36,14 @@ import {
 } from './api';
 import { useFreighter } from './hooks/useFreighter';
 import FreighterConnectButton from './components/FreighterConnectButton';
-import { statusCopy, actionCopy, readInitialFilters, buildFilterQueryParams } from './constants';
-import { debounce, formatCurrencyInput, parseCurrencyInput } from './utils';
+import {
+  statusCopy,
+  actionCopy,
+  readInitialFilters,
+  buildFilterQueryParams,
+  sortOptions,
+} from './constants';
+import { debounce, formatCurrencyInput, parseCurrencyInput, type SortOption } from './utils';
 import { type Bounty, type BountyStatus, type CreateBountyPayload, type OpenIssue } from './types';
 
 import BountyCard from './BountyCard';
@@ -1181,10 +1187,46 @@ function App() {
               )}
 
               <div className="board-filters">
+                <div className="board-filters__header">
+                  <p
+                    className="board-filters__count"
+                    role="status"
+                    aria-live="polite"
+                    data-testid="visible-bounty-count"
+                  >
+                    Showing {filteredBounties.length} of {totalBounties} bounties
+                  </p>
+                  <div className="board-sort">
+                    <label className="board-sort__label" htmlFor="bounty-sort">
+                      <span>Sort by</span>
+                    </label>
+                    <select
+                      id="bounty-sort"
+                      value={sortOption}
+                      onChange={(event) => {
+                        const nextSort = event.target.value as SortOption;
+                        setPage(1);
+                        setSortOption(nextSort);
+                        const optionConfig = sortOptions.find((option) => option.value === nextSort);
+                        if (optionConfig) {
+                          setSortDirection(optionConfig.direction);
+                        }
+                      }}
+                    >
+                      {sortOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
                 <div className="search-box">
                   <Search size={18} />
                   <input
                     ref={searchInputRef}
+                    type="search"
+                    aria-label="Search bounties"
                     placeholder="Search by repo, title, or label..."
                     value={searchQuery}
                     onChange={(e) => {
@@ -1197,6 +1239,7 @@ function App() {
                   {contributorStatuses.map((status) => (
                     <button
                       key={status}
+                      type="button"
                       className={`filter-chip ${statusFilter === status ? 'active' : ''}`}
                       title={
                         status === 'all'
@@ -1228,21 +1271,9 @@ function App() {
                   </button>
                 </div>
 
-                <div
-                  className="reward-range-filter"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    marginTop: '8px',
-                    flexWrap: 'wrap',
-                  }}
-                  data-testid="reward-range-filter"
-                >
-                  <span className="meta-label" style={{ fontSize: '12px', fontWeight: 600 }}>
-                    Reward Range:
-                  </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <div className="reward-range-filter" data-testid="reward-range-filter">
+                  <span className="meta-label reward-range-label">Reward Range:</span>
+                  <div className="reward-range-inputs">
                     <input
                       type="number"
                       min="0"
@@ -1250,19 +1281,13 @@ function App() {
                       value={minReward}
                       aria-label="Minimum reward amount"
                       data-testid="min-reward-filter"
-                      style={{
-                        width: '90px',
-                        padding: '4px 8px',
-                        fontSize: '13px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--border)',
-                      }}
+                      className="reward-range-input"
                       onChange={(e) => {
                         setPage(1);
                         setMinReward(e.target.value);
                       }}
                     />
-                    <span>–</span>
+                    <span aria-hidden="true">–</span>
                     <input
                       type="number"
                       min="0"
@@ -1270,13 +1295,7 @@ function App() {
                       value={maxReward}
                       aria-label="Maximum reward amount"
                       data-testid="max-reward-filter"
-                      style={{
-                        width: '90px',
-                        padding: '4px 8px',
-                        fontSize: '13px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--border)',
-                      }}
+                      className="reward-range-input"
                       onChange={(e) => {
                         setPage(1);
                         setMaxReward(e.target.value);
@@ -1284,32 +1303,20 @@ function App() {
                     />
                   </div>
                   {(minReward !== '' || maxReward !== '') && (
-                    <span
-                      className="active-range-badge"
-                      data-testid="active-reward-range-badge"
-                      style={{
-                        fontSize: '11px',
-                        padding: '2px 8px',
-                        borderRadius: '12px',
-                        background: 'rgba(30,189,147,0.1)',
-                        color: '#1ebd93',
-                        fontWeight: 600,
-                      }}
-                    >
+                    <span className="active-range-badge" data-testid="active-reward-range-badge">
                       Active: {minReward || '0'} – {maxReward || '∞'} XLM
                     </span>
                   )}
                   {(minReward !== '' || maxReward !== '') && (
                     <button
                       type="button"
-                      className="text-button"
+                      className="text-button reward-range-clear"
                       onClick={() => {
                         setPage(1);
                         setMinReward('');
                         setMaxReward('');
                       }}
                       data-testid="clear-reward-filter-btn"
-                      style={{ fontSize: '12px', padding: '2px 6px', color: 'var(--muted)' }}
                     >
                       Clear Range
                     </button>
