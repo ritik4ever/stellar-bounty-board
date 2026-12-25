@@ -34,7 +34,7 @@ import {
   aggregatedMetrics,
 } from './services/bountyStore';
 
-import { listOpenIssues } from './services/openIssues';
+import { GitHubRateLimitError, listOpenIssuesPage } from './services/openIssues';
 import {
   registerPushSubscription,
   unregisterPushSubscription,
@@ -52,6 +52,7 @@ import {
   disputeBountySchema,
   extendDeadlineSchema,
   resolveDisputeBountySchema,
+  resolveDisputeRequestSchema,
   maintainerActionSchema,
   releaseBountyBodySchema,
   refundBountyBodySchema,
@@ -1567,15 +1568,79 @@ app.post(
     next();
   },
   async (req: Request, res: Response) => {
+    const rawKey = req.headers['idempotency-key'];
+    const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
     try {
-      const bounty = await releaseBounty(
-        parseId(req.params.id),
-        req.body.maintainer,
-        req.body.transactionHash
+      const id = parseId(req.params.id);
+      const rawRequestId = req.headers['x-request-id'];
+      const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
+      const rawDeliveryId = req.headers['x-github-delivery'];
+      const deliveryRef = (Array.isArray(rawDeliveryId) ? rawDeliveryId[0] : rawDeliveryId)?.trim();
+      const eventRef = key || requestId || (typeof req.id === 'string' ? req.id : undefined);
+
+      const execute = async () => ({
+        status: 200,
+        body: {
+          data: await releaseBounty(
+            id,
+            req.body.maintainer,
+            req.body.transactionHash,
+            0,
+            { eventRef, deliveryRef }
+          ),
+        },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      const { result, replayed } = await runIdempotent(
+        `release:${id}:${key}`,
+        JSON.stringify([req.body.maintainer, req.body.transactionHash ?? null]),
+        execute
       );
 
-      res.json({ data: bounty });
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
+      if (error instanceof IdempotencyOutcomeUnknownError) {
+        res.status(503).json({
+          error: 'OUTCOME_UNKNOWN',
+          message: 'The release operation outcome could not be confirmed after 3 attempts.',
+          requestId: req.requestId,
+        });
+        return;
+      }
+
+      // A timeout can occur after the transition was durably persisted.
+      // Recover by the exact persisted payout instead of retrying the effect.
+      if (key) {
+        try {
+          const persisted = listBounties().find((bounty) => bounty.id === parseId(req.params.id));
+          if (
+            persisted?.status === 'released' &&
+            persisted.maintainer === req.body.maintainer &&
+            (!req.body.transactionHash ||
+              !persisted.releasedTxHash ||
+              persisted.releasedTxHash === req.body.transactionHash)
+          ) {
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(200).json({ data: persisted });
+            return;
+          }
+        } catch {
+          // Preserve the original error when outcome recovery cannot read the store.
+        }
+      }
       sendError(res, req, error);
     }
   }
@@ -1610,28 +1675,81 @@ app.post(
     next();
   },
   async (req: Request, res: Response) => {
+    const rawKey = req.headers['idempotency-key'];
+    const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
     try {
-      const rawKey = req.headers['idempotency-key'];
-      const key = (Array.isArray(rawKey) ? rawKey[0] : rawKey)?.trim();
-      const requestId =
-        typeof req.requestId === 'string' && req.requestId.trim() ? req.requestId.trim() : undefined;
+      const rawRequestId = req.headers['x-request-id'];
+      const requestId = (Array.isArray(rawRequestId) ? rawRequestId[0] : rawRequestId)?.trim();
       const rawDeliveryId = req.headers['x-github-delivery'];
       const deliveryRef = (Array.isArray(rawDeliveryId) ? rawDeliveryId[0] : rawDeliveryId)?.trim();
       const eventRef = key || requestId || (typeof req.id === 'string' ? req.id : undefined);
 
-      const bounty = await refundBounty(
-        parseId(req.params.id),
-        req.body.maintainer,
-        req.body.transactionHash,
-        req.body.expectedVersion,
-        {
-          eventRef,
-          deliveryRef,
-          requestId,
-        }
+      const id = parseId(req.params.id);
+      const execute = async () => ({
+        status: 200,
+        body: {
+          data: await refundBounty(
+            id,
+            req.body.maintainer,
+            req.body.transactionHash,
+            req.body.expectedVersion,
+            { eventRef, deliveryRef }
+          ),
+        },
+      });
+
+      if (!key) {
+        const { status, body } = await execute();
+        res.status(status).json(body);
+        return;
+      }
+
+      const { result, replayed } = await runIdempotent(
+        `refund:${id}:${key}`,
+        JSON.stringify([
+          req.body.maintainer,
+          req.body.transactionHash ?? null,
+          req.body.expectedVersion ?? null,
+        ]),
+        execute
       );
-      res.json({ data: bounty });
+
+      if (replayed) {
+        res.setHeader('Idempotent-Replayed', 'true');
+      }
+      res.status(result.status).json(result.body);
     } catch (error) {
+      if (error instanceof IdempotencyKeyReuseError) {
+        jsonError(res, req, 422, 'Idempotency-Key was already used with a different request');
+        return;
+      }
+      if (error instanceof IdempotencyOutcomeUnknownError) {
+        res.status(503).json({
+          error: 'OUTCOME_UNKNOWN',
+          message: 'The refund operation outcome could not be confirmed after 3 attempts.',
+          requestId: req.requestId,
+        });
+        return;
+      }
+
+      if (key) {
+        try {
+          const persisted = listBounties().find((bounty) => bounty.id === parseId(req.params.id));
+          if (
+            persisted?.status === 'refunded' &&
+            persisted.maintainer === req.body.maintainer &&
+            (!req.body.transactionHash ||
+              !persisted.refundedTxHash ||
+              persisted.refundedTxHash === req.body.transactionHash)
+          ) {
+            res.setHeader('Idempotent-Replayed', 'true');
+            res.status(200).json({ data: persisted });
+            return;
+          }
+        } catch {
+          // Preserve the original error when outcome recovery cannot read the store.
+        }
+      }
       sendError(res, req, error);
     }
   }
@@ -1758,19 +1876,39 @@ app.post(
   '/api/bounties/:id/resolve-dispute',
   mutationLimiter,
   enforceBodyLimit(DEFAULT_BODY_LIMIT),
-  validateBody(resolveDisputeBountySchema),
+  (req: Request, res: Response, next: NextFunction) => {
+    const parsed = resolveDisputeRequestSchema.safeParse({
+      params: req.params,
+      query: req.query,
+      body: req.body,
+    });
+    if (!parsed.success) {
+      jsonError(res, req, 400, zodErrorMessage(parsed.error));
+      return;
+    }
+    req.body = parsed.data.body;
+    next();
+  },
+  idempotencyMiddleware,
   async (req: Request, res: Response) => {
     try {
       const bounty = await resolveDisputeBounty(
         parseId(req.params.id),
         req.body.arbiter,
         req.body.release,
-        req.body.transactionHash
+        req.body.transactionHash,
+        req.body.expectedVersion
       );
 
       res.json({ data: bounty });
     } catch (error) {
-      sendError(res, req, error);
+      const statusOverride =
+        typeof (error as { statusCode?: unknown })?.statusCode === 'number'
+          ? ((error as { statusCode: number }).statusCode as number)
+          : error instanceof Error && /not found/i.test(error.message)
+            ? 404
+            : 400;
+      sendError(res, req, error, statusOverride);
     }
   }
 );
@@ -1899,18 +2037,23 @@ app.post(
 /**
  * Zod schema for GET /api/open-issues.
  *
- * This route accepts no query parameters, path params, or request body.
- * The schema enforces that contract explicitly so that any unrecognised
- * input is rejected with a 400 before the service / GitHub API is touched.
+ * Accepts optional bounded pagination parameters (`page` and `per_page`) and
+ * rejects any unknown query parameter with 400 INVALID_QUERY before the
+ * service / GitHub API is touched.
  */
-const openIssuesQuerySchema = z.object({}).strict();
+const openIssuesQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(100).optional(),
+    per_page: z.coerce.number().int().min(1).max(100).optional(),
+  })
+  .strict();
 
 app.get(
   '/api/open-issues',
   openIssuesLimiter,
   idempotencyMiddleware,
   async (req: Request, res: Response) => {
-    // Validate query params — must be empty; any unknown key is a 400.
+    // Validate query params — only bounded `page` and `per_page` are allowed.
     const queryResult = openIssuesQuerySchema.safeParse(req.query);
     if (!queryResult.success) {
       jsonError(res, req, 400, `INVALID_QUERY: ${zodErrorMessage(queryResult.error)}`);
@@ -1929,10 +2072,18 @@ app.get(
     }
 
     try {
-      const data = await listOpenIssues();
+      const result = await listOpenIssuesPage({
+        page: queryResult.data.page,
+        perPage: queryResult.data.per_page,
+      });
       res.set('Cache-Control', `max-age=${appConfig.openIssuesCacheSeconds}`);
-      res.json({ data });
+      res.set('X-Open-Issues-Repo', result.meta.repo);
+      res.set('X-Open-Issues-Cache-Status', result.meta.cacheStatus);
+      res.json({ data: result.data, meta: result.meta });
     } catch (error) {
+      if (error instanceof GitHubRateLimitError && error.retryAfterSeconds !== undefined) {
+        res.set('Retry-After', String(error.retryAfterSeconds));
+      }
       sendError(res, req, error, 502);
     }
   }
