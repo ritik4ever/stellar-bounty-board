@@ -516,6 +516,24 @@ The authentication middleware returns these **401** messages:
 
 **Error codes:** There is no top-level `code`/`errorCode` field and no refund-specific machine codes such as `BOUNTY_NOT_FOUND` or `INVALID_BODY`. Body-validation `details` entries have `path: (string | number)[]`, `message: string` and Zod's `code`. For this request schema, those codes are `invalid_type` (with `expected` and `received`), `custom` (invalid Stellar public key), and `invalid_string` (with `validation: "regex"`, for a transaction hash). The path is `[]` for the whole body, `["maintainer"]` or `["transactionHash"]` for a field. Key/hash messages are respectively `Must be a valid Stellar public key (G... format, 56 characters with valid checksum).` and `Transaction hash must be a 64 character hex string.`
 
+#### Refund outcome logs
+
+Every refund attempt that reaches the store emits one structured log record with `event: "bounty_refund_outcome"`, so operators can trace a single refund without seeing signatures or secrets:
+
+| Field                     | Meaning                                                                                                                                      |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `outcome`                 | `success`, `rejected`, or `conflict`.                                                                                                        |
+| `bountyId`                | The bounty being refunded.                                                                                                                   |
+| `requestRef`              | Redacted request reference (`sha256:` + 16 hex chars) derived from `X-Request-ID` (or the idempotency/reference fallback). Never the raw ID.  |
+| `actorRef`                | Redacted maintainer reference (`sha256:` + 16 hex chars).                                                                                    |
+| `transactionHash`         | The trimmed transaction hash supplied on this attempt, when present.                                                                         |
+| `recordedTransactionHash` | The existing `refundedTxHash` stored on the bounty when a refund was already recorded.                                                       |
+| `status` / `escrowStatus` | The resulting bounty status, which is also the recorded escrow status. Successes and conflicts record `refunded`; rejections record the unchanged current status. |
+| `replayed`                | `true` when a retry reuses the already-recorded transaction hash and returns the existing refund without a new transition.                   |
+| `error` / `reason`        | Error code/name and message for rejected/conflict outcomes; `null` on success.                                                               |
+
+Successes log at `info`; rejections and conflicting-hash retries log at `warn`. A retry on an already-refunded bounty with a **different** transaction hash is rejected with the existing `400` "already finalized" error and logged with `outcome: "conflict"`, both hashes, and `escrowStatus: "refunded"`. A retry carrying the **same** transaction hash already saved in `refundedTxHash` returns `200` with the existing refunded bounty (no new event, version bump, or escrow movement) and logs `outcome: "success"`, `replayed: true`.
+
 #### Retries and idempotency
 
 `Idempotency-Key` is optional and trimmed; blank keys are ignored. For the configured `IDEMPOTENCY_TTL_MS` (default 10 minutes), a completed cached JSON response is replayed with its original status and body, including error responses. A hit bypasses authentication, validation and the refund handler, but not earlier parsing, rate limits or the body-size check.

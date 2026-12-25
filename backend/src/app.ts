@@ -1796,7 +1796,9 @@ app.post(
         const bounty =
           action === 'release'
             ? await releaseBounty(bountyId, maintainer, transactionHash)
-            : await refundBounty(bountyId, maintainer, transactionHash);
+            : await refundBounty(bountyId, maintainer, transactionHash, undefined, {
+                requestId: typeof req.requestId === 'string' ? req.requestId : undefined,
+              });
 
         results.push({ bountyId, success: true, status: bounty.status });
       } catch (error) {

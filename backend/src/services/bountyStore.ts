@@ -20,6 +20,7 @@ import {
   redactReference,
   type TransitionOptions,
 } from './stateUpdateTrace';
+import { logRefundOutcome } from './refundOutcome';
 
 export type {
   TransitionOptions,
@@ -1352,8 +1353,9 @@ export async function refundBounty(
   options?: TransitionOptions
 ): Promise<BountyRecord> {
   const trace = options?.trace ?? defaultStateUpdateTrace;
+  const fallbackReference = options?.eventRef ?? options?.deliveryRef ?? options?.cursorRef;
   const eventRef =
-    redactReference(options?.eventRef ?? options?.deliveryRef ?? options?.cursorRef) ??
+    redactReference(fallbackReference) ??
     redactReference(`${id}:refund:${expectedVersion ?? 'none'}:${maintainer}:${Date.now()}`);
 
   trace.pending({
@@ -1368,12 +1370,64 @@ export async function refundBounty(
   });
 
   return withStoreLock(async () => {
+    let currentBounty: BountyRecord | undefined;
+    let conflictRetry = false;
+
     try {
       const records = listBounties();
       const bounty = findBounty(records, id);
+      currentBounty = bounty;
 
       if (bounty.maintainer !== maintainer) {
         throw new Error('Maintainer address does not match this bounty.');
+      }
+
+      const incomingHash = transactionHash?.trim() || undefined;
+      const recordedRefundHash = bounty.refundedTxHash?.trim() || undefined;
+
+      // A retry carrying the transaction hash already recorded for this refund
+      // is an idempotent replay, not a second transition.
+      if (
+        bounty.status === 'refunded' &&
+        incomingHash &&
+        recordedRefundHash &&
+        incomingHash === recordedRefundHash
+      ) {
+        logRefundOutcome({
+          outcome: 'success',
+          bountyId: id,
+          requestId: options?.requestId,
+          fallbackReference,
+          actor: maintainer,
+          transactionHash: incomingHash,
+          recordedTransactionHash: recordedRefundHash,
+          status: bounty.status,
+          escrowStatus: bounty.status,
+          replayed: true,
+        });
+        trace.committed({
+          bountyId: id,
+          transition: 'refund',
+          eventRef,
+          expectedVersion: expectedVersion ?? null,
+          currentVersion: bounty.version,
+          fromStatus: bounty.status,
+          toStatus: bounty.status,
+          actor: maintainer,
+          deliveryRef: options?.deliveryRef,
+          cursorRef: options?.cursorRef,
+          workerId: options?.workerId,
+        });
+        return bounty;
+      }
+
+      if (
+        bounty.status === 'refunded' &&
+        incomingHash &&
+        recordedRefundHash &&
+        incomingHash !== recordedRefundHash
+      ) {
+        conflictRetry = true;
       }
 
       // Version check before the status guard so a reserve that committed first
@@ -1397,7 +1451,7 @@ export async function refundBounty(
         ...bounty,
         status: 'refunded',
         refundedAt: now,
-        refundedTxHash: transactionHash?.trim() ? transactionHash.trim() : bounty.refundedTxHash,
+        refundedTxHash: incomingHash ?? bounty.refundedTxHash,
         version: bounty.version + 1,
         events: [...bounty.events, { type: 'refunded', timestamp: now, actor: maintainer }],
       };
@@ -1429,6 +1483,18 @@ export async function refundBounty(
         ).catch((err) => logger.warn({ err, scope: 'refundBounty' }, 'bounty_notification_failed'));
       }
 
+      logRefundOutcome({
+        outcome: 'success',
+        bountyId: id,
+        requestId: options?.requestId,
+        fallbackReference,
+        actor: maintainer,
+        transactionHash: persisted.refundedTxHash,
+        recordedTransactionHash: recordedRefundHash,
+        status: persisted.status,
+        escrowStatus: persisted.status,
+      });
+
       trace.committed({
         bountyId: id,
         transition: 'refund',
@@ -1445,6 +1511,30 @@ export async function refundBounty(
 
       return persisted;
     } catch (err) {
+      const failureStatus =
+        err instanceof BountyTransitionConflictError
+          ? err.currentStatus
+          : (currentBounty?.status ?? null);
+
+      logRefundOutcome({
+        outcome: conflictRetry ? 'conflict' : 'rejected',
+        bountyId: id,
+        requestId: options?.requestId,
+        fallbackReference,
+        actor: maintainer,
+        transactionHash: transactionHash?.trim() || null,
+        recordedTransactionHash: currentBounty?.refundedTxHash ?? null,
+        status: failureStatus,
+        escrowStatus: failureStatus,
+        error:
+          err instanceof BountyTransitionConflictError
+            ? err.code
+            : err instanceof Error
+              ? err.name
+              : 'UNKNOWN_ERROR',
+        reason: err instanceof Error ? err.message : String(err),
+      });
+
       trace.failed({
         bountyId: id,
         transition: 'refund',
