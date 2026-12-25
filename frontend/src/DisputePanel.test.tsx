@@ -30,6 +30,7 @@ const bounty: Bounty = {
 };
 
 describe('DisputePanel', () => {
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

@@ -89,7 +89,7 @@ describe("bounty card keyboard navigation", () => {
     const user = userEvent.setup();
     await renderBoard();
 
-    const card = screen.getByLabelText(/keyboard navigation bounty/i);
+    const card = screen.getByLabelText(/^Bounty: Keyboard navigation bounty/i);
     card.focus();
 
     expect(card).toHaveFocus();
@@ -98,14 +98,16 @@ describe("bounty card keyboard navigation", () => {
     expect(screen.getByRole("link", { name: /stellar-bounty-board #300/i })).toHaveFocus();
 
     await user.tab();
-    expect(screen.getByRole("button", { name: "Reserve" })).toHaveFocus();
+    expect(
+      screen.getByRole("button", { name: /^Reserve bounty #300: Keyboard navigation bounty\./i })
+    ).toHaveFocus();
   });
 
   it("opens the detail view with Enter on a focused bounty card", async () => {
     const user = userEvent.setup();
     await renderBoard();
 
-    screen.getByLabelText(/keyboard navigation bounty/i).focus();
+    screen.getByLabelText(/^Bounty: Keyboard navigation bounty/i).focus();
     await user.keyboard("{Enter}");
 
     expect(window.location.pathname).toBe("/bounties/BNTY-300");
@@ -115,7 +117,7 @@ describe("bounty card keyboard navigation", () => {
     const user = userEvent.setup();
     await renderBoard();
 
-    screen.getByLabelText(/keyboard navigation bounty/i).focus();
+    screen.getByLabelText(/^Bounty: Keyboard navigation bounty/i).focus();
     await user.keyboard(" ");
 
     expect(window.location.pathname).toBe("/bounties/BNTY-300");
@@ -127,7 +129,9 @@ describe("bounty card keyboard navigation", () => {
     vi.mocked(api.reserveBounty).mockResolvedValue({ ...openBounty, status: "reserved", contributor: CONTRIBUTOR });
     await renderBoard();
 
-    await user.click(screen.getByRole("button", { name: "Reserve" }));
+    await user.click(
+      screen.getByRole("button", { name: /^Reserve bounty #300: Keyboard navigation bounty\./i })
+    );
 
     await waitFor(() => expect(api.reserveBounty).toHaveBeenCalledWith("BNTY-300", CONTRIBUTOR));
     expect(window.location.pathname).toBe("/");
