@@ -76,6 +76,7 @@ import {
 import {
   createBountyCreationSignatureMiddleware,
   createStellarSignatureAuthMiddleware,
+  createContributorDisputeSignatureAuthMiddleware,
 } from './middleware/auth';
 import { idempotencyMiddleware } from './middleware/idempotency';
 import {
@@ -1853,7 +1854,7 @@ app.post(
   '/api/bounties/:id/dispute',
   mutationLimiter,
   enforceBodyLimit(DEFAULT_BODY_LIMIT),
-  createStellarSignatureAuthMiddleware(),
+  createContributorDisputeSignatureAuthMiddleware(),
   validateBody(disputeBountySchema),
   async (req: Request, res: Response) => {
     try {

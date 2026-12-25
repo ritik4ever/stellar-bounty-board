@@ -75,6 +75,3 @@ function MyComponent() {
   return <p>{t('common.share', 'Share')}</p>;
 }
 ```
-
-
-

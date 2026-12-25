@@ -18,6 +18,7 @@ import { extendDeadline } from './api';
 import { findSimilarBounties, type BountyRecommendation } from './recommendations';
 import { useI18n } from './i18n/I18nContext';
 import DisputePanel from './DisputePanel';
+import type { FreighterActions } from './hooks/useFreighter';
 
 type BountyAction = 'reserve' | 'submit' | 'release' | 'refund';
 
@@ -61,6 +62,8 @@ type Props = {
   reviewRecoveryMessage?: string | null;
   onRefreshStatus?: () => void | Promise<void>;
   onBountyUpdated?: (bounty: Bounty) => void;
+  contributorWalletAddress?: string;
+  signPayload?: FreighterActions['signPayload'];
 };
 
 function useBountyStatusAnnouncement(
@@ -172,6 +175,8 @@ export default function BountyDetailPage({
   reviewRecoveryMessage = null,
   onRefreshStatus,
   onBountyUpdated,
+  contributorWalletAddress,
+  signPayload,
 }: Props) {
   const { t } = useI18n();
   const statusAnnouncement = useBountyStatusAnnouncement(bounty, statusCopy);
@@ -624,6 +629,8 @@ export default function BountyDetailPage({
               bounty={bounty}
               onBountyUpdated={onBountyUpdated}
               formatTimestamp={formatTimestamp}
+              contributorWalletAddress={contributorWalletAddress}
+              signPayload={signPayload}
             />
 
             {bounty.events && bounty.events.length > 0 && (

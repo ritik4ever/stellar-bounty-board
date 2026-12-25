@@ -536,32 +536,67 @@ function App() {
     inFlightActionsRef.current.add(bounty.id);
     setPendingActionByBounty((prev) => ({ ...prev, [bounty.id]: 'release' }));
     let signed = false;
-
     try {
-      // Sign the payload with Freighter
       const { signature, publicKey } = await freighter.signPayload(payload);
       signed = true;
 
-      // Send the signed request
       const result = await releaseBountySigned(bounty.id, payload, signature, publicKey);
       if (!result || typeof result !== 'object' || !('id' in result)) {
-        const recoveryMsg =
-          'Release was signed, but payout status is unknown. Refresh to confirm on-chain settlement before retrying.';
-        setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMsg }));
-        toast.error(recoveryMsg);
-        return;
+        throw new Error('The release response was invalid.');
       }
       setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: undefined }));
-      await refresh();
+
+      try {
+        await refresh();
+      } catch (refreshError) {
+        const message =
+          refreshError instanceof Error ? refreshError.message : 'Could not refresh the bounty list.';
+        const recoveryMessage = `Bounty was released, but the bounty list could not be refreshed: ${message}`;
+        setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMessage }));
+        toast.error(recoveryMessage);
+        return;
+      }
       toast.success('Bounty released — payment sent!');
     } catch (err) {
-      const baseMessage = err instanceof Error ? err.message : 'Failed to release bounty.';
-      if (signed) {
-        const recoveryMsg = `Release was signed, but payout status is unknown (${baseMessage}). Refresh to confirm on-chain settlement before retrying.`;
-        setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMsg }));
-        toast.error(recoveryMsg);
+      if (!signed) {
+        toast.error(err instanceof Error ? err.message : 'Failed to release bounty.');
       } else {
-        toast.error(baseMessage);
+        const baseMessage = err instanceof Error ? err.message : 'Failed to release bounty.';
+        try {
+          const currentBounty = await getBounty(bounty.id);
+          if (currentBounty.status === 'released') {
+            setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: undefined }));
+            try {
+              await refresh();
+            } catch (refreshError) {
+              const message =
+                refreshError instanceof Error
+                  ? refreshError.message
+                  : 'Could not refresh the bounty list.';
+              const recoveryMessage = `Release was confirmed, but the bounty list could not be refreshed: ${message}`;
+              setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMessage }));
+              toast.error(recoveryMessage);
+              return;
+            }
+            toast.success('Bounty release confirmed after an interrupted response.');
+          } else {
+            const recoveryMessage =
+              `Release was signed, but payout status is unknown ` +
+              `(current status: ${currentBounty.status}). Refresh to confirm on-chain settlement before retrying. ${baseMessage}`;
+            setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMessage }));
+            toast.error(recoveryMessage);
+          }
+        } catch (statusError) {
+          const statusMessage =
+            statusError instanceof Error
+              ? statusError.message
+              : 'Could not load the bounty status.';
+          const recoveryMessage =
+            `Release result is unknown. Check the bounty status before retrying. ${baseMessage} ` +
+            `Status check failed: ${statusMessage}`;
+          setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMessage }));
+          toast.error(recoveryMessage);
+        }
       }
     } finally {
       inFlightActionsRef.current.delete(bounty.id);
@@ -722,7 +757,7 @@ function App() {
         type="button"
         className={action.action === 'refund' ? 'ghost-button' : 'secondary-button'}
         title={action.title}
-        aria-label={`${action.label}: ${action.title}`}
+        aria-label={`${action.label} bounty #${bounty.issueNumber}: ${bounty.title}. ${action.title}`}
         aria-busy={isThisPending || undefined}
         disabled={isPending}
         data-testid={`action-button-${action.action}`}
@@ -841,6 +876,8 @@ function App() {
             renderActionButton={renderActionButton}
             formatTimestamp={formatTimestamp}
             bounties={bounties}
+            contributorWalletAddress={freighter.publicKey ?? ''}
+            signPayload={freighter.signPayload}
             reviewRecoveryMessage={detailBounty ? reviewRecoveryByBounty[detailBounty.id] : null}
             onRefreshStatus={async () => {
               if (detailBounty) {
@@ -1085,7 +1122,7 @@ function App() {
             bounties={bounties}
             maintainerAddress={freighter.publicKey || ''}
             loading={loading}
-            onSelectBounty={(id) => setDetailId(id)}
+            onSelectBounty={(id) => navigate(`/bounties/${encodeURIComponent(id)}`)}
             onRelease={(b) => void handleRelease(b)}
             onRefund={(b) => void handleRefund(b)}
           />

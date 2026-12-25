@@ -354,6 +354,8 @@ export async function releaseBountySigned(
 ): Promise<Bounty> {
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/release`, {
     method: 'POST',
+    // A timed-out signed mutation may already have committed; reconcile status instead of replaying.
+    retry: false,
     headers: {
       'Content-Type': 'application/json',
       'x-stellar-signature': signature,
@@ -410,15 +412,30 @@ export async function releaseBounty(
  * Legacy refund function without Freighter signing.
  * Use refundBountySigned() for the signed flow.
  */
+export interface SignedDisputePayload {
+  contributor: string;
+  reason: string;
+  action: 'dispute';
+  bountyId: string;
+  timestamp: number;
+}
+
 export async function disputeBounty(
   id: string,
-  contributor: string,
-  reason: string
+  payload: SignedDisputePayload,
+  signature: string,
+  publicKey: string
 ): Promise<Bounty> {
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/dispute`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contributor, reason }),
+    // Disputes use a one-time signature; don't blindly replay an uncertain request.
+    retry: false,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-stellar-signature': signature,
+      'x-stellar-public-key': publicKey,
+    },
+    body: JSON.stringify(payload),
   });
 
   return body.data;

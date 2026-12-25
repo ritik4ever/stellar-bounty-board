@@ -12,11 +12,13 @@ beforeEach(() => {
   storeFile = path.join(os.tmpdir(), `bounty-api-refund-${randomUUID()}.json`);
   fs.writeFileSync(storeFile, "[]", "utf8");
   process.env.BOUNTY_STORE_PATH = storeFile;
+  delete process.env.STELLAR_AUTH_ENFORCED;
   vi.resetModules();
 });
 
 afterEach(() => {
   delete process.env.BOUNTY_STORE_PATH;
+  delete process.env.STELLAR_AUTH_ENFORCED;
   try {
     fs.unlinkSync(storeFile);
   } catch {
@@ -116,7 +118,13 @@ describe("POST /api/bounties/:id/refund", () => {
       .expect(200);
     await request(app)
       .post(`/api/bounties/${id}/dispute`)
-      .send({ contributor: CONTRIBUTOR, reason: "The maintainer did not review the submission." })
+      .send({
+        contributor: CONTRIBUTOR,
+        reason: "The maintainer did not review the submission.",
+        action: "dispute",
+        bountyId: id,
+        timestamp: Math.floor(Date.now() / 1000),
+      })
       .expect(200);
 
     const res = await request(app)

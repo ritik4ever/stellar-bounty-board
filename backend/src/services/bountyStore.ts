@@ -1713,7 +1713,8 @@ export async function cancelBounty(
  * Disputes a submitted bounty, transitioning it to "disputed" status.
  *
  * Acquires a file lock during execution. Only the contributor who submitted
- * the bounty can dispute it, and only when the bounty is in "submitted" status.
+ * the bounty can dispute it, and only when the bounty is in "submitted" status
+ * and its deadline has not passed.
  *
  * @param {string} id - The unique ID of the bounty.
  * @param {string} contributor - The Stellar address of the contributor disputing the bounty.
@@ -1722,6 +1723,7 @@ export async function cancelBounty(
  * @throws {Error} If the bounty is not found.
  * @throws {Error} If the contributor address does not match the bounty's contributor.
  * @throws {Error} If the bounty status is not "submitted".
+ * @throws {Error} If the bounty deadline has passed.
  */
 export async function disputeBounty(
   id: string,
@@ -1740,6 +1742,10 @@ export async function disputeBounty(
     }
 
     const now = nowInSeconds();
+    if (now > bounty.deadlineAt) {
+      throw new Error('Dispute window has expired. Disputes cannot be raised after the deadline.');
+    }
+
     const updated: BountyRecord = {
       ...bounty,
       status: 'disputed',

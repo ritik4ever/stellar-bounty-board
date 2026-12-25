@@ -3257,7 +3257,6 @@ select {
   transition:
     transform 0.15s ease,
     box-shadow 0.15s ease;
-  cursor: pointer;
 }
 
 .maintainer-card:hover {
@@ -3308,6 +3307,12 @@ select {
 .maintainer-card__repo {
   color: var(--text-secondary, #6b7280);
   margin: 0 0 12px;
+  font-size: 0.9rem;
+}
+
+.maintainer-card__review-deadline {
+  margin: 0 0 12px;
+  color: var(--text-secondary, #6b7280);
   font-size: 0.9rem;
 }
 

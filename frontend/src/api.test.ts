@@ -471,6 +471,23 @@ describe('releaseBountySigned', () => {
     expect(headers['x-stellar-signature']).toBe('sig123');
     expect(headers['x-stellar-public-key']).toBe('pubkey456');
   });
+
+  it('does not retry a signed release when the request outcome is unknown', async () => {
+    const mockFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', mockFetch);
+
+    const { releaseBountySigned } = await import('./api');
+    const payload = {
+      maintainer: 'GMAINTAINER',
+      action: 'release' as const,
+      bountyId: 'BNT-0001',
+      timestamp: 1700000000,
+    };
+
+    await expect(releaseBountySigned('BNT-0001', payload, 'sig123', 'pubkey456'))
+      .rejects.toThrow('Failed to fetch');
+    expect(mockFetch).toHaveBeenCalledOnce();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -531,13 +548,40 @@ describe('disputeBounty', () => {
     vi.stubGlobal('fetch', mockFetch);
 
     const { disputeBounty } = await import('./api');
-    await disputeBounty('BNT-0001', 'GCONTRIBUTOR', 'Work was not reviewed');
+    const payload = {
+      contributor: 'GCONTRIBUTOR',
+      reason: 'Work was not reviewed',
+      action: 'dispute' as const,
+      bountyId: 'BNT-0001',
+      timestamp: 1700000000,
+    };
+    await disputeBounty('BNT-0001', payload, 'sig-dispute', 'GCONTRIBUTOR');
 
     const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body.contributor).toBe('GCONTRIBUTOR');
-    expect(body.reason).toBe('Work was not reviewed');
+    expect(body).toEqual(payload);
+    expect(mockFetch.mock.calls[0][1].headers['x-stellar-signature']).toBe('sig-dispute');
+    expect(mockFetch.mock.calls[0][1].headers['x-stellar-public-key']).toBe('GCONTRIBUTOR');
     const url: string = mockFetch.mock.calls[0][0];
     expect(url).toContain('/bounties/BNT-0001/dispute');
+  });
+
+  it('does not retry a signed dispute after an uncertain network failure', async () => {
+    const mockFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', mockFetch);
+
+    const { disputeBounty } = await import('./api');
+    const payload = {
+      contributor: 'GCONTRIBUTOR',
+      reason: 'Work was not reviewed',
+      action: 'dispute' as const,
+      bountyId: 'BNT-0001',
+      timestamp: 1700000000,
+    };
+
+    await expect(
+      disputeBounty('BNT-0001', payload, 'sig-dispute', 'GCONTRIBUTOR'),
+    ).rejects.toThrow('Failed to fetch');
+    expect(mockFetch).toHaveBeenCalledOnce();
   });
 });
 

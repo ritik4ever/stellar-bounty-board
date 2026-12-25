@@ -367,3 +367,66 @@ export function createStellarSignatureAuthMiddleware(): RequestHandler {
     next();
   };
 }
+
+/**
+ * Authenticates a dispute request with the assigned contributor's signature.
+ * The bounty store remains responsible for confirming the contributor assignment.
+ */
+export function createContributorDisputeSignatureAuthMiddleware(): RequestHandler {
+  return (req, res, next) => {
+    if (process.env.NODE_ENV === 'test' && process.env.STELLAR_AUTH_ENFORCED !== 'true') {
+      next();
+      return;
+    }
+
+    const signatureHeader = normalizeHeaderValue(req.header(HEADER_SIGNATURE));
+    const publicKeyHeader = normalizeHeaderValue(req.header(HEADER_PUBLIC_KEY));
+    const { action, bountyId, contributor, timestamp } = req.body ?? {};
+
+    if (!signatureHeader) {
+      res.status(401).json({ error: `Missing ${HEADER_SIGNATURE} header.` });
+      return;
+    }
+    if (!publicKeyHeader) {
+      res.status(401).json({ error: `Missing ${HEADER_PUBLIC_KEY} header.` });
+      return;
+    }
+    if (action !== 'dispute') {
+      res.status(401).json({ error: 'Invalid or missing dispute action.' });
+      return;
+    }
+    if (typeof bountyId !== 'string' || bountyId !== req.params.id) {
+      res.status(401).json({ error: 'Request bountyId does not match the request path.' });
+      return;
+    }
+    if (typeof contributor !== 'string' || contributor !== publicKeyHeader) {
+      res.status(401).json({ error: 'Dispute contributor does not match signer public key.' });
+      return;
+    }
+    if (!Number.isSafeInteger(timestamp)) {
+      res.status(401).json({ error: 'Invalid or missing timestamp in request body.' });
+      return;
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    if (Math.abs(now - timestamp) > 60) {
+      res.status(401).json({ error: 'Signature timestamp has expired or is invalid.' });
+      return;
+    }
+
+    nonceCache.cleanup();
+    if (nonceCache.has(signatureHeader)) {
+      res.status(401).json({ error: 'Replay attack detected: signature already processed.' });
+      return;
+    }
+
+    if (!verifyStellarSignature(publicKeyHeader, getRequestPayload(req), signatureHeader)) {
+      res.status(401).json({ error: 'Invalid Stellar signature.' });
+      return;
+    }
+
+    nonceCache.add(signatureHeader, 60 * 1000);
+    req.signerPublicKey = publicKeyHeader;
+    next();
+  };
+}

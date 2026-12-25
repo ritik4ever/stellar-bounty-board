@@ -56,7 +56,7 @@ async function fillIdentityFields(user: ReturnType<typeof userEvent.setup>) {
   await user.type(contributor, VALID_KEY);
   await user.type(
     screen.getByLabelText(/pull request or demo url/i),
-    "https://github.com/owner/repo/pull/1",
+    "https://github.com/ritik4ever/stellar-bounty-board/pull/1",
   );
 }
 
@@ -88,6 +88,12 @@ describe("SubmissionChecklistModal keyboard accessibility", () => {
     expect(screen.getByRole("checkbox", { name: /pr is linked to the correct issue/i })).toHaveFocus();
 
     fireEvent.keyDown(screen.getByRole("checkbox", { name: /pr is linked to the correct issue/i }), { key: "Tab" });
+    expect(screen.getByRole("checkbox", { name: /pr description explains the changes/i })).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("checkbox", { name: /pr description explains the changes/i }), { key: "Tab" });
+    expect(screen.getByRole("checkbox", { name: /all ci checks pass/i })).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("checkbox", { name: /all ci checks pass/i }), { key: "Tab" });
     expect(screen.getByLabelText(/notes for the maintainer/i)).toHaveFocus();
 
     fireEvent.keyDown(screen.getByLabelText(/notes for the maintainer/i), { key: "Tab" });
@@ -192,6 +198,40 @@ describe("SubmissionChecklistModal pre-flight validation", () => {
     expect(submit).toBeDisabled();
     await user.click(submit);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("explains and blocks a pull request from a different repository", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    renderModal({ onSubmit });
+
+    const input = screen.getByLabelText(/pull request or demo url/i);
+    await user.type(input, "https://github.com/other/project/pull/1");
+
+    expect(screen.getByText(/this bounty is for ritik4ever\/stellar-bounty-board/i)).toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Submit work" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Submit work" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("accepts a pull request from the bounty repository regardless of URL casing", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    renderModal({ onSubmit });
+
+    await fillIdentityFields(user);
+    await user.clear(screen.getByLabelText(/pull request or demo url/i));
+    await user.type(
+      screen.getByLabelText(/pull request or demo url/i),
+      "https://github.com/RITIK4EVER/stellar-bounty-board/pull/42",
+    );
+    for (const item of requiredItems) {
+      await user.click(screen.getByRole("checkbox", { name: item }));
+    }
+
+    await user.click(screen.getByRole("button", { name: "Submit work" }));
+    expect(onSubmit).toHaveBeenCalledOnce();
   });
 
   it("does not submit when the modal is cancelled", async () => {

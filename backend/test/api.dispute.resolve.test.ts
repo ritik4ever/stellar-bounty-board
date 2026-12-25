@@ -22,6 +22,7 @@ beforeEach(() => {
   process.env.BOUNTY_STORE_PATH = storeFile;
   process.env.NODE_ENV = 'test';
   delete process.env.ARBITER_ADDRESS;
+  delete process.env.STELLAR_AUTH_ENFORCED;
 });
 
 afterEach(() => {
@@ -62,7 +63,13 @@ async function seedDisputedBounty(app: any): Promise<{ id: string; version: numb
 
   const disputed = await request(app)
     .post(`/api/bounties/${id}/dispute`)
-    .send({ contributor: CONTRIBUTOR, reason: 'Work completed but not reviewed.' })
+    .send({
+      contributor: CONTRIBUTOR,
+      reason: 'Work completed but not reviewed.',
+      action: 'dispute',
+      bountyId: id,
+      timestamp: Math.floor(Date.now() / 1000),
+    })
     .expect(200);
 
   return { id, version: disputed.body.data.version as number };

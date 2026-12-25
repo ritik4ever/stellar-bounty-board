@@ -44,15 +44,26 @@ interface Props {
 
 const STELLAR_PUBLIC_KEY_REGEX = /^G[A-Z0-9]{55}$/;
 
-function validateUrl(value: string): string | null {
+function validateUrl(value: string, bounty: Bounty): string | null {
   try {
     const url = new URL(value.trim());
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
-      return "URL must start with http:// or https://";
+    const match = value
+      .trim()
+      .match(/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)\/pull\/\d+$/);
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "github.com" ||
+      !match
+    ) {
+      return "Enter a GitHub pull request URL in https://github.com/owner/repository/pull/123 format.";
+    }
+    const prRepo = `${match[1]}/${match[2]}`;
+    if (prRepo.toLowerCase() !== bounty.repo.toLowerCase()) {
+      return `This bounty is for ${bounty.repo}. The pull request must be in that repository; this link is for ${prRepo}.`;
     }
     return null;
   } catch {
-    return "Enter a valid URL (e.g. https://github.com/owner/repo/pull/1)";
+    return "Enter a GitHub pull request URL in https://github.com/owner/repository/pull/123 format.";
   }
 }
 
@@ -112,7 +123,7 @@ export default function SubmissionChecklistModal({
     const orderedFocusable = [
       firstInputRef.current,
       dialog.querySelector<HTMLElement>('input[type="url"]:not(:disabled)'),
-      dialog.querySelector<HTMLElement>('.checklist-item__toggle:not(:disabled)'),
+      ...Array.from(dialog.querySelectorAll<HTMLElement>('.checklist-item__toggle:not(:disabled)')),
       dialog.querySelector<HTMLElement>('textarea:not(:disabled)'),
       ...Array.from(dialog.querySelectorAll<HTMLElement>('.submission-modal__actions button:not(:disabled)')),
       dialog.querySelector<HTMLElement>('.modal-close-btn:not(:disabled)'),
@@ -143,14 +154,14 @@ export default function SubmissionChecklistModal({
   const prLinkError =
     touched.prLink && !prLink.trim()
       ? "PR or demo link is required"
-      : touched.prLink && prLink.trim()
-        ? validateUrl(prLink)
+      : prLink.trim()
+        ? validateUrl(prLink, bounty)
         : null;
 
   const isValid =
     STELLAR_PUBLIC_KEY_REGEX.test(contributor.trim()) &&
     prLink.trim() !== "" &&
-    validateUrl(prLink) === null &&
+    validateUrl(prLink, bounty) === null &&
     allChecked;
 
   function handleSubmit(e: FormEvent) {
@@ -187,6 +198,10 @@ export default function SubmissionChecklistModal({
           Review the checklist below before submitting{" "}
           <strong>{bounty.title}</strong>. Required fields are marked with *.
         </p>
+        <p className="submission-modal__context">
+          Bounty #{bounty.issueNumber} in <strong>{bounty.repo}</strong>. Submit a GitHub pull
+          request for this repository that references issue #{bounty.issueNumber}.
+        </p>
 
         {error && <div className="error-banner" role="alert">{error}</div>}
 
@@ -222,10 +237,12 @@ export default function SubmissionChecklistModal({
               onBlur={() => setTouched((t) => ({ ...t, prLink: true }))}
               placeholder="https://github.com/owner/repo/pull/123"
               aria-invalid={Boolean(prLinkError)}
-              aria-describedby={prLinkError ? "prlink-error" : undefined}
+              aria-describedby={prLinkError ? "prlink-error" : "prlink-help"}
               disabled={submitting}
             />
-            <small className="field-hint">Link to your PR, branch, or live demo</small>
+            <small className="field-hint" id="prlink-help">
+              Use https://github.com/{bounty.repo}/pull/123 and reference issue #{bounty.issueNumber}.
+            </small>
             {prLinkError && (
               <small className="field-error" id="prlink-error">{prLinkError}</small>
             )}

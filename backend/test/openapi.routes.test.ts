@@ -48,8 +48,6 @@ const UNDOCUMENTED_ROUTES = new Set([
   'POST /api/bounties/:id/resolve-dispute',
   // Public runtime config — undocumented internal endpoint
   'GET /api/config',
-  // Bounty dispute — undocumented
-  'POST /api/bounties/:id/dispute',
   // Extend deadline — undocumented
   'POST /api/bounties/:id/extend-deadline',
   // SEO helpers — not API routes
