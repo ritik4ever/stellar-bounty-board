@@ -56,7 +56,7 @@ async function fillIdentityFields(user: ReturnType<typeof userEvent.setup>) {
   await user.type(contributor, VALID_KEY);
   await user.type(
     screen.getByLabelText(/pull request or demo url/i),
-    "https://github.com/owner/repo/pull/1",
+    "https://github.com/ritik4ever/stellar-bounty-board/pull/1",
   );
 }
 
@@ -192,6 +192,64 @@ describe("SubmissionChecklistModal pre-flight validation", () => {
     expect(submit).toBeDisabled();
     await user.click(submit);
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("shows the linked bounty context and blocks a PR URL from another repository", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    renderModal({ onSubmit });
+
+    const linked = screen.getByTestId("submission-linked-bounty");
+    expect(linked).toHaveTextContent("ritik4ever/stellar-bounty-board #300");
+
+    const contributor = screen.getByLabelText(/contributor stellar address/i);
+    await user.clear(contributor);
+    await user.type(contributor, VALID_KEY);
+    const prInput = screen.getByLabelText(/pull request or demo url/i);
+    await user.type(prInput, "https://github.com/other/repo/pull/42");
+    await user.tab();
+
+    expect(await screen.findByText(/linked bounty repository \(ritik4ever\/stellar-bounty-board\)/i)).toBeInTheDocument();
+    for (const item of requiredItems) {
+      await user.click(screen.getByRole("checkbox", { name: item }));
+    }
+
+    const submit = screen.getByRole("button", { name: "Submit work" });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.clear(prInput);
+    await user.type(prInput, "https://github.com/ritik4ever/stellar-bounty-board/pull/42");
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith({
+      contributor: VALID_KEY,
+      prLink: "https://github.com/ritik4ever/stellar-bounty-board/pull/42",
+      testsWritten: false,
+      notes: "",
+    });
+  });
+
+  it("keeps linked bounty, contributor, and PR values when the API returns an error", () => {
+    renderModal({
+      initialData: {
+        contributor: VALID_KEY,
+        prLink: "https://github.com/ritik4ever/stellar-bounty-board/pull/42",
+        notes: "Ready for review",
+      },
+      error: "Submission URL repository must match bounty repo ritik4ever/stellar-bounty-board.",
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/repository must match/i);
+    expect(screen.getByTestId("submission-linked-bounty")).toHaveTextContent(/ritik4ever\/stellar-bounty-board #300/);
+    expect(screen.getByLabelText(/contributor stellar address/i)).toHaveValue(VALID_KEY);
+    expect(screen.getByLabelText(/pull request or demo url/i)).toHaveValue(
+      "https://github.com/ritik4ever/stellar-bounty-board/pull/42",
+    );
+    expect(screen.getByLabelText(/notes for the maintainer/i)).toHaveValue("Ready for review");
   });
 
   it("does not submit when the modal is cancelled", async () => {

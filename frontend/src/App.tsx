@@ -238,6 +238,7 @@ function App() {
   const [submissionModalSubmitting, setSubmissionModalSubmitting] = useState(false);
   const [submissionModalError, setSubmissionModalError] = useState<string | null>(null);
   const submissionReturnFocusRef = useRef<HTMLElement | null>(null);
+  const submissionAttemptRef = useRef<{ key: string; fingerprint: string } | null>(null);
 
   // #829 — maintainer bulk-actions (multi-select release/refund)
   const [selectedBountyIds, setSelectedBountyIds] = useState<string[]>([]);
@@ -471,6 +472,7 @@ function App() {
   async function handleSubmit(bounty: Bounty) {
     submissionReturnFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    submissionAttemptRef.current = null;
     setSubmissionModalBounty(bounty);
     setSubmissionModalError(null);
     setSubmissionModalData(undefined);
@@ -485,23 +487,79 @@ function App() {
     });
   }
 
+  function getSubmissionIdempotencyKey(bountyId: string, data: SubmissionFormData): string {
+    const fingerprint = JSON.stringify([bountyId, data.contributor, data.prLink, data.notes]);
+    if (!submissionAttemptRef.current || submissionAttemptRef.current.fingerprint !== fingerprint) {
+      submissionAttemptRef.current = {
+        key:
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? `submit-${bountyId}-${crypto.randomUUID()}`
+            : `submit-${bountyId}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        fingerprint,
+      };
+    }
+    return submissionAttemptRef.current.key;
+  }
+
+  function isMatchingSubmission(bounty: Bounty, data: SubmissionFormData): boolean {
+    return (
+      bounty.status === 'submitted' &&
+      bounty.contributor === data.contributor &&
+      bounty.submissionUrl === data.prLink
+    );
+  }
+
+  function submissionStateRecoveryMessage(bounty: Bounty, data: SubmissionFormData): string | null {
+    if (bounty.status === 'reserved' && bounty.contributor === data.contributor) return null;
+    if (bounty.status === 'expired') {
+      return 'Your reservation expired before the submission could be confirmed. The bounty is now expired and your details are preserved.';
+    }
+    if (bounty.status === 'reserved') {
+      return 'This bounty is now reserved by a different contributor, so your submission was not accepted. Your details are preserved.';
+    }
+    return `Your reservation is no longer active (bounty is now ${statusCopy[bounty.status]?.label ?? bounty.status}), so the submission was not accepted. Your details are preserved.`;
+  }
+
   async function handleSubmissionConfirm(data: SubmissionFormData) {
     if (!submissionModalBounty) return;
     setSubmissionModalSubmitting(true);
     setSubmissionModalError(null);
     setSubmissionModalData(data);
+    const bountyId = submissionModalBounty.id;
+    const idempotencyKey = getSubmissionIdempotencyKey(bountyId, data);
     try {
       await submitBounty(
-        submissionModalBounty.id,
+        bountyId,
         data.contributor,
         data.prLink,
-        data.notes || undefined
+        data.notes || undefined,
+        { idempotencyKey }
       );
+      submissionAttemptRef.current = null;
       closeSubmissionModal();
       setSubmissionModalData(undefined);
       await refresh();
       toast.success('PR submitted successfully!');
     } catch (err) {
+      try {
+        const latest = await getBounty(bountyId);
+        if (isMatchingSubmission(latest, data)) {
+          submissionAttemptRef.current = null;
+          closeSubmissionModal();
+          setSubmissionModalData(undefined);
+          await refresh().catch(() => {});
+          toast.success('PR submitted successfully!');
+          return;
+        }
+        const recoveryMessage = submissionStateRecoveryMessage(latest, data);
+        if (recoveryMessage) {
+          setSubmissionModalError(recoveryMessage);
+          await refresh().catch(() => {});
+          return;
+        }
+      } catch {
+        // Fall back to the original submission error when recovery status cannot be read.
+      }
       setSubmissionModalError(err instanceof Error ? err.message : 'Submission failed.');
     } finally {
       setSubmissionModalSubmitting(false);

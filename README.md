@@ -526,6 +526,10 @@ A failed response does not always mean the bounty was unchanged: the refund is p
 
 Sources of truth: the [route and error handlers](backend/src/app.ts), [request schema](backend/src/validation/schemas.ts), [store record and refund implementation](backend/src/services/bountyStore.ts), [authentication](backend/src/middleware/auth.ts), [idempotency](backend/src/middleware/idempotency.ts), and [terminal error handler](backend/src/middleware/errors.ts).
 
+## PR submission edge and recovery states
+
+The submission form shows the linked bounty (`repo #issue`) and validates GitHub PR URLs against that repository before sending the request. `submitBounty` sends an `Idempotency-Key` per payload so retries are deduplicated. On a failed submit, the app checks the latest bounty state: a matching submitted bounty is reconciled as success without resubmitting, while an expired or reassigned reservation keeps the form populated with a recovery message describing the current status. See [docs/issues/pr-submission-edge-recovery.md](docs/issues/pr-submission-edge-recovery.md) for details and test coverage.
+
 ## Run Locally
 
 ```bash

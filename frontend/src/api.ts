@@ -327,15 +327,25 @@ export async function reserveBounty(
   return body.data;
 }
 
+export type SubmitBountyOptions = {
+  idempotencyKey?: string;
+};
+
 export async function submitBounty(
   id: string,
   contributor: string,
   submissionUrl: string,
-  notes?: string
+  notes?: string,
+  options?: SubmitBountyOptions
 ): Promise<Bounty> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options?.idempotencyKey) {
+    headers['Idempotency-Key'] = options.idempotencyKey;
+  }
+
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/submit`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ contributor, submissionUrl, notes }),
   });
 
