@@ -243,6 +243,13 @@ function App() {
   const [selectedBountyIds, setSelectedBountyIds] = useState<string[]>([]);
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkResults, setBulkResults] = useState<BulkActionResult[] | null>(null);
+  const inFlightActionsRef = useRef<Set<string>>(new Set());
+  const [pendingActionByBounty, setPendingActionByBounty] = useState<
+    Record<string, BountyAction | undefined>
+  >({});
+  const [reviewRecoveryByBounty, setReviewRecoveryByBounty] = useState<
+    Record<string, string | undefined>
+  >({});
 
   const toggleBountySelection = useCallback((id: string) => {
     setSelectedBountyIds((prev) =>
@@ -508,11 +515,118 @@ function App() {
   }
 
   async function handleRelease(bounty: Bounty) {
-    await maintainerActions.runAction(bounty, 'release');
+    if (inFlightActionsRef.current.has(bounty.id)) {
+      return;
+    }
+
+    // Require Freighter connection for maintainer actions
+    if (!freighter.isConnected || !freighter.publicKey) {
+      toast.error('Please connect your Freighter wallet first to sign the release action.');
+      return;
+    }
+    if (!freighter.isOnCorrectNetwork) {
+      toast.error('Please switch to the correct Stellar network in Freighter.');
+      return;
+    }
+
+    const transactionHash = window.prompt('Transaction hash (64 hex chars, optional)') ?? undefined;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const payload = {
+      maintainer: freighter.publicKey,
+      ...(transactionHash ? { transactionHash } : {}),
+      action: 'release' as const,
+      bountyId: bounty.id,
+      timestamp,
+    };
+
+    inFlightActionsRef.current.add(bounty.id);
+    setPendingActionByBounty((prev) => ({ ...prev, [bounty.id]: 'release' }));
+    let signed = false;
+
+    try {
+      // Sign the payload with Freighter
+      const { signature, publicKey } = await freighter.signPayload(payload);
+      signed = true;
+
+      // Send the signed request
+      const result = await releaseBountySigned(bounty.id, payload, signature, publicKey);
+      if (!result || typeof result !== 'object' || !('id' in result)) {
+        const recoveryMsg =
+          'Release was signed, but payout status is unknown. Refresh to confirm on-chain settlement before retrying.';
+        setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMsg }));
+        toast.error(recoveryMsg);
+        return;
+      }
+      setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: undefined }));
+      await refresh();
+      toast.success('Bounty released — payment sent!');
+    } catch (err) {
+      const baseMessage = err instanceof Error ? err.message : 'Failed to release bounty.';
+      if (signed) {
+        const recoveryMsg = `Release was signed, but payout status is unknown (${baseMessage}). Refresh to confirm on-chain settlement before retrying.`;
+        setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMsg }));
+        toast.error(recoveryMsg);
+      } else {
+        toast.error(baseMessage);
+      }
+    } finally {
+      inFlightActionsRef.current.delete(bounty.id);
+      setPendingActionByBounty((prev) => ({ ...prev, [bounty.id]: undefined }));
+    }
   }
 
   async function handleRefund(bounty: Bounty) {
-    await maintainerActions.runAction(bounty, 'refund');
+    if (inFlightActionsRef.current.has(bounty.id)) {
+      return;
+    }
+
+    // Require Freighter connection for maintainer actions
+    if (!freighter.isConnected || !freighter.publicKey) {
+      toast.error('Please connect your Freighter wallet first to sign the refund action.');
+      return;
+    }
+    if (!freighter.isOnCorrectNetwork) {
+      toast.error('Please switch to the correct Stellar network in Freighter.');
+      return;
+    }
+
+    const transactionHash = window.prompt('Transaction hash (64 hex chars, optional)') ?? undefined;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const payload = {
+      maintainer: freighter.publicKey,
+      ...(transactionHash ? { transactionHash } : {}),
+      action: 'refund' as const,
+      bountyId: bounty.id,
+      timestamp,
+    };
+
+    inFlightActionsRef.current.add(bounty.id);
+    setPendingActionByBounty((prev) => ({ ...prev, [bounty.id]: 'refund' }));
+    let signed = false;
+
+    try {
+      // Sign the payload with Freighter
+      const { signature, publicKey } = await freighter.signPayload(payload);
+      signed = true;
+
+      // Send the signed request
+      await refundBountySigned(bounty.id, payload, signature, publicKey);
+      setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: undefined }));
+      await refresh();
+      toast.success('Bounty refunded successfully!');
+    } catch (err) {
+      const baseMessage = err instanceof Error ? err.message : 'Failed to refund bounty.';
+      if (signed) {
+        const recoveryMsg = `Refund was signed, but payout status is unknown (${baseMessage}). Refresh to confirm on-chain settlement before retrying.`;
+        setReviewRecoveryByBounty((prev) => ({ ...prev, [bounty.id]: recoveryMsg }));
+        toast.error(recoveryMsg);
+      } else {
+        toast.error(baseMessage);
+      }
+    } finally {
+      inFlightActionsRef.current.delete(bounty.id);
+      setPendingActionByBounty((prev) => ({ ...prev, [bounty.id]: undefined }));
+    }
   }
 
   /**
@@ -597,8 +711,11 @@ function App() {
     bounty: Bounty,
     action: { action: BountyAction; label: string; title: string }
   ) {
+    const isPending = pendingActionByBounty[bounty.id] !== undefined;
+    const isThisPending = pendingActionByBounty[bounty.id] === action.action;
     const onClick = (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation();
+      if (isPending) return;
       if (action.action === 'reserve') void handleReserve(bounty);
       else if (action.action === 'submit') void handleSubmit(bounty);
       else if (action.action === 'release') void handleRelease(bounty);
@@ -612,10 +729,12 @@ function App() {
         className={action.action === 'refund' ? 'ghost-button' : 'secondary-button'}
         title={action.title}
         aria-label={`${action.label}: ${action.title}`}
+        aria-busy={isThisPending || undefined}
+        disabled={isPending}
         data-testid={`action-button-${action.action}`}
         onClick={onClick}
       >
-        {action.label}
+        {isThisPending ? `${action.label}…` : action.label}
       </button>
     );
   }
@@ -727,29 +846,39 @@ function App() {
   if (detailId) {
     const owner = detailBounty ? repoOwner(detailBounty.repo) : '';
     return (
-      <>
-        {reviewRecoveryBanner}
-        <ErrorBoundary componentName="BountyDetailPage">
-          <Suspense fallback={<div className="empty-state">Loading bounty...</div>}>
-            <BountyDetailPage
-              bounty={detailBounty}
-              loading={detailLoading}
-              onBack={() => navigate('/')}
-              owner={owner}
-              avatarUrl={detailBounty ? `https://github.com/${owner}.png?size=72` : ''}
-              statusCopy={statusCopy}
-              actionCopy={actionCopy}
-              renderActionButton={renderActionButton}
-              formatTimestamp={formatTimestamp}
-              bounties={bounties}
-              onBountyUpdated={(updated) => {
-                setDetailBounty(updated);
-                void refresh();
-              }}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      </>
+      <ErrorBoundary componentName="BountyDetailPage">
+        <Suspense fallback={<div className="empty-state">Loading bounty...</div>}>
+          <BountyDetailPage
+            bounty={detailBounty}
+            loading={detailLoading}
+            onBack={() => navigate('/')}
+            owner={owner}
+            avatarUrl={detailBounty ? `https://github.com/${owner}.png?size=72` : ''}
+            statusCopy={statusCopy}
+            actionCopy={actionCopy}
+            renderActionButton={renderActionButton}
+            formatTimestamp={formatTimestamp}
+            bounties={bounties}
+            reviewRecoveryMessage={detailBounty ? reviewRecoveryByBounty[detailBounty.id] : null}
+            onRefreshStatus={async () => {
+              if (detailBounty) {
+                setReviewRecoveryByBounty((prev) => ({ ...prev, [detailBounty.id]: undefined }));
+                try {
+                  const latest = await getBounty(detailBounty.id);
+                  setDetailBounty(latest);
+                } catch {
+                  // Fallback to list refresh
+                }
+              }
+              await refresh();
+            }}
+            onBountyUpdated={(updated) => {
+              setDetailBounty(updated);
+              void refresh();
+            }}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
