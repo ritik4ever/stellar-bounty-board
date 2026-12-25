@@ -27,8 +27,6 @@ import {
   getBounty,
   listBounties,
   listOpenIssues,
-  releaseBountySigned,
-  refundBountySigned,
   reserveBounty,
   submitBounty,
   bulkBountyAction,
@@ -51,6 +49,8 @@ import MaintainerDashboard from './MaintainerDashboard';
 import NotificationSettingsPage from './NotificationSettingsPage';
 import ErrorBoundary from './ErrorBoundary';
 import SubmissionChecklistModal, { type SubmissionFormData } from './SubmissionChecklistModal';
+import MaintainerReviewRecovery from './components/MaintainerReviewRecovery';
+import { useMaintainerActionRecovery } from './hooks/useMaintainerActionRecovery';
 import { useI18n, LanguageSwitcher } from './i18n/I18nContext';
 
 const DARK_MODE_KEY = 'stellar-bounty-board-theme';
@@ -304,6 +304,12 @@ function App() {
       pathname,
     ]
   );
+
+  const maintainerActions = useMaintainerActionRecovery({
+    freighter,
+    refresh,
+    notify: toast,
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -825,6 +831,18 @@ function App() {
     };
   }, [debouncedSearchQuery, minReward, maxReward]);
 
+  const reviewRecoveryBanner = maintainerActions.pending ? (
+    <MaintainerReviewRecovery
+      pending={maintainerActions.pending}
+      retrying={maintainerActions.retrying}
+      checking={maintainerActions.checking}
+      error={maintainerActions.pendingError}
+      onRetry={() => void maintainerActions.retryPending()}
+      onCheckStatus={() => void maintainerActions.checkPendingStatus()}
+      onDismiss={maintainerActions.dismissPending}
+    />
+  ) : null;
+
   if (detailId) {
     const owner = detailBounty ? repoOwner(detailBounty.repo) : '';
     return (
@@ -866,16 +884,22 @@ function App() {
 
   if (contributorRoute) {
     return (
-      <ContributorProfilePage address={contributorRoute.address} onBack={() => navigate('/')} />
+      <>
+        {reviewRecoveryBanner}
+        <ContributorProfilePage address={contributorRoute.address} onBack={() => navigate('/')} />
+      </>
     );
   }
 
   if (pathname === '/settings/notifications') {
     return (
-      <NotificationSettingsPage
-        address={freighter.publicKey ?? form.maintainer}
-        onBack={() => navigate('/')}
-      />
+      <>
+        {reviewRecoveryBanner}
+        <NotificationSettingsPage
+          address={freighter.publicKey ?? form.maintainer}
+          onBack={() => navigate('/')}
+        />
+      </>
     );
   }
 
@@ -961,6 +985,7 @@ function App() {
       </header>
 
       <main className="main-content">
+        {reviewRecoveryBanner}
         <section className="dashboard-hero">
           <div className="hero-grid">
             <div className="hero-main">

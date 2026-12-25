@@ -19,7 +19,7 @@ const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 const READ_RETRY_ATTEMPTS = 3;
 const READ_RETRY_BASE_DELAY_MS = 500;
 
-type ApiBody<T> = T & { error?: string };
+type ApiBody<T> = T & { error?: string; code?: string; requestId?: string };
 
 type RequestOptions = RequestInit & {
   retry?: boolean;
@@ -27,7 +27,7 @@ type RequestOptions = RequestInit & {
   retryLabel?: string;
 };
 
-type SignedMaintainerActionPayload<Action extends 'release' | 'refund'> = {
+export type SignedMaintainerActionPayload<Action extends 'release' | 'refund'> = {
   maintainer: string;
   transactionHash?: string;
   action: Action;
@@ -35,11 +35,30 @@ type SignedMaintainerActionPayload<Action extends 'release' | 'refund'> = {
   timestamp: number;
 };
 
+export class ApiRequestError extends Error {
+  status: number;
+  code?: string;
+  requestId?: string;
+
+  constructor(message: string, status: number, code?: string, requestId?: string) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
+  }
+}
+
 async function parseResponse<T>(response: Response): Promise<T> {
   const body = (await response.json().catch(() => ({}))) as ApiBody<T>;
 
   if (!response.ok) {
-    throw new Error(body.error ?? 'Unexpected API error');
+    throw new ApiRequestError(
+      body.error ?? 'Unexpected API error',
+      response.status,
+      body.code,
+      body.requestId
+    );
   }
 
   return body;
@@ -350,16 +369,23 @@ export async function releaseBountySigned(
   id: string,
   payload: SignedMaintainerActionPayload<'release'>,
   signature: string,
-  publicKey: string
+  publicKey: string,
+  idempotencyKey?: string
 ): Promise<Bounty> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-stellar-signature': signature,
+    'x-stellar-public-key': publicKey,
+  };
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
+
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/release`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-stellar-signature': signature,
-      'x-stellar-public-key': publicKey,
-    },
+    headers,
     body: JSON.stringify(payload),
+    retry: false,
   });
 
   return body.data;
@@ -373,16 +399,23 @@ export async function refundBountySigned(
   id: string,
   payload: SignedMaintainerActionPayload<'refund'>,
   signature: string,
-  publicKey: string
+  publicKey: string,
+  idempotencyKey?: string
 ): Promise<Bounty> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-stellar-signature': signature,
+    'x-stellar-public-key': publicKey,
+  };
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
+
   const body = await requestJson<{ data: Bounty }>(`/bounties/${id}/refund`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-stellar-signature': signature,
-      'x-stellar-public-key': publicKey,
-    },
+    headers,
     body: JSON.stringify(payload),
+    retry: false,
   });
 
   return body.data;

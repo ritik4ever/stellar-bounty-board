@@ -526,6 +526,10 @@ A failed response does not always mean the bounty was unchanged: the refund is p
 
 Sources of truth: the [route and error handlers](backend/src/app.ts), [request schema](backend/src/validation/schemas.ts), [store record and refund implementation](backend/src/services/bountyStore.ts), [authentication](backend/src/middleware/auth.ts), [idempotency](backend/src/middleware/idempotency.ts), and [terminal error handler](backend/src/middleware/errors.ts).
 
+## Maintainer review recovery
+
+Frontend release and refund actions preserve the entered transaction hash and idempotency key when a signed request returns an unknown result. The recovery panel lets the maintainer retry (reusing the preserved input with a fresh signature and the same idempotency key) or check the current bounty status before sending anything again, preventing duplicate escrow or payout transitions. See [docs/issues/maintainer-review-action-recovery.md](docs/issues/maintainer-review-action-recovery.md).
+
 ## Run Locally
 
 ```bash
