@@ -150,7 +150,11 @@ conditions are met (see _When to revisit_ below).
 - **Implementation:** `contracts/src/lib.rs` — `DataKey::Arbiter`,
   `dispute_bounty()`, `resolve_dispute()`
 - **Backend dispute route:** `backend/src/app.ts` — `POST
-/api/bounties/:id/dispute`
+/api/bounties/:id/dispute`, `POST /api/bounties/:id/resolve-dispute`
+- **Frontend dispute panel:** `frontend/src/DisputePanel.tsx` — confirmation
+  timeout recovery flow preserving entered arbiter address and transaction hash,
+  checking current bounty settlement state before retrying, and reusing a stable
+  `Idempotency-Key` to prevent duplicate escrow release or refund
 - **Environment configuration:** `.env.example` — `ARBITER_ADDRESS`
 - **Multi-arbiter committee feature proposal** — tracked for future
   consideration when the conditions below are met

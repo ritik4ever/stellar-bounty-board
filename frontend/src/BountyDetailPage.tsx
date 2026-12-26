@@ -59,6 +59,8 @@ type Props = {
   ) => ReactNode;
   formatTimestamp?: (value?: number) => string;
   bounties?: Bounty[];
+  reviewRecoveryMessage?: string | null;
+  onRefreshStatus?: () => void | Promise<void>;
   onBountyUpdated?: (bounty: Bounty) => void;
 };
 
@@ -168,6 +170,8 @@ export default function BountyDetailPage({
   renderActionButton = () => null,
   formatTimestamp = (v) => (v ? new Date(v * 1000).toLocaleDateString() : ''),
   bounties = [],
+  reviewRecoveryMessage = null,
+  onRefreshStatus,
   onBountyUpdated,
 }: Props) {
   const { t } = useI18n();
@@ -542,6 +546,70 @@ export default function BountyDetailPage({
               <strong>{statusCopy[bounty.status].label}:</strong>{' '}
               {statusCopy[bounty.status].description}
             </p>
+
+            {bounty.status === 'submitted' && (
+              <div
+                className="maintainer-review-summary"
+                data-testid="maintainer-review-summary"
+                aria-label="Maintainer review summary"
+              >
+                <div className="maintainer-review-summary__item">
+                  <span className="meta-label">Review eligibility</span>
+                  <strong data-testid="review-eligibility-status">
+                    {(() => {
+                      const nowSec = Math.floor(Date.now() / 1000);
+                      if (!bounty.deadlineAt) {
+                        return 'Eligible for maintainer review';
+                      }
+                      const diff = bounty.deadlineAt - nowSec;
+                      if (diff > 3600) {
+                        return 'Eligible for maintainer review (within window)';
+                      }
+                      if (diff >= -3600) {
+                        return 'At review deadline — maintainer action required';
+                      }
+                      return 'Review deadline passed — release or refund available';
+                    })()}
+                  </strong>
+                </div>
+                <div className="maintainer-review-summary__item">
+                  <span className="meta-label">Payout amount</span>
+                  <strong data-testid="review-payout-amount">
+                    {bounty.amount} {bounty.tokenSymbol}
+                  </strong>
+                </div>
+                <div className="maintainer-review-summary__item">
+                  <span className="meta-label">Payout status</span>
+                  <strong data-testid="review-payout-status">
+                    {reviewRecoveryMessage
+                      ? 'Unknown after signature — refresh to confirm'
+                      : bounty.releasedTxHash
+                        ? 'Released on-chain'
+                        : 'Pending maintainer release'}
+                  </strong>
+                </div>
+              </div>
+            )}
+
+            {reviewRecoveryMessage && (
+              <div
+                className="maintainer-review-recovery"
+                role="alert"
+                data-testid="review-recovery-alert"
+              >
+                <p>{reviewRecoveryMessage}</p>
+                {onRefreshStatus && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    data-testid="review-recovery-refresh-btn"
+                    onClick={() => void onRefreshStatus()}
+                  >
+                    Refresh status
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="action-row action-row--detail">
               {(actionCopy[bounty.status] ?? []).map((action) =>

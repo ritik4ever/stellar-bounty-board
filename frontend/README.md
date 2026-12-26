@@ -76,11 +76,5 @@ function MyComponent() {
 }
 ```
 
-## Contributor Reservation State Display
 
-Beside the bounty reservation action on both `BountyCard` and `BountyDetailPage`, the `ReservationStateInfo` component (`src/components/ReservationStateInfo.tsx`) displays the current reservation state before a contributor acts:
 
-- **Reservation status**: `Open` or `Reserved`
-- **Owner**: `Unassigned` for open bounties, or the reserving contributor's Stellar address (shortened in compact card view with the full address in `title`)
-- **Version**: Current optimistic-lock version (`v<version>`), sent as `expectedVersion` when reserving
-- **Accepted values & concurrency behavior**: Explains that reserving accepts a valid 56-character Stellar public key (`G...`) matching the current `expectedVersion`; if two contributors attempt to reserve the same open bounty concurrently, only the first matching reservation succeeds and the second is rejected with a version conflict.
