@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { CheckSquare, Square, X } from "lucide-react";
+import { AlertTriangle, CheckSquare, Clock, Square, X } from "lucide-react";
 import type { Bounty } from "./types";
 
 export interface SubmissionFormData {
@@ -56,6 +56,58 @@ function validateUrl(value: string): string | null {
   }
 }
 
+/**
+ * Returns the "owner/repo" segment from a GitHub URL, or null if the URL is
+ * not a recognisable GitHub PR/compare/branch URL.
+ *
+ * Examples that match:
+ *   https://github.com/owner/repo/pull/1  → "owner/repo"
+ *   https://github.com/owner/repo/tree/branch → "owner/repo"
+ */
+function extractGitHubRepo(urlString: string): string | null {
+  try {
+    const url = new URL(urlString.trim());
+    if (url.hostname !== "github.com") return null;
+    // pathname starts with "/" then "owner/repo/..."
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (parts.length < 2) return null;
+    return `${parts[0]}/${parts[1]}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns seconds remaining until `deadlineAt` (Unix timestamp). Negative
+ * when the deadline has already passed.
+ */
+function secondsUntil(deadlineAt: number): number {
+  return deadlineAt - Math.floor(Date.now() / 1000);
+}
+
+/** Format a countdown as "Xm Ys" or "Xd Yh" for screen-reader announcements. */
+function formatCountdown(seconds: number): string {
+  if (seconds <= 0) return "expired";
+  if (seconds < 3600) {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return `${m}m ${s}s`;
+  }
+  if (seconds < 86400) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    return `${h}h ${m}m`;
+  }
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  return `${d}d ${h}h`;
+}
+
+/** Warning threshold: reservation expiry warning shows when ≤ 5 minutes remain. */
+const EXPIRY_WARNING_THRESHOLD_SECONDS = 5 * 60;
+/** Tick interval for the countdown clock (1 second). */
+const TICK_INTERVAL_MS = 1000;
+
 export default function SubmissionChecklistModal({
   bounty,
   initialData,
@@ -78,20 +130,52 @@ export default function SubmissionChecklistModal({
   const allChecked = CHECKLIST_ITEMS.every((item) => checklist[item.id]);
   const [touched, setTouched] = useState({ contributor: false, prLink: false });
 
+  // ── Reservation-expiry countdown ──────────────────────────────────────────
+  const [secondsLeft, setSecondsLeft] = useState(() => secondsUntil(bounty.deadlineAt));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setSecondsLeft(secondsUntil(bounty.deadlineAt));
+    }, TICK_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [bounty.deadlineAt]);
+
+  const isExpired = secondsLeft <= 0;
+  const isExpiryImminent =
+    !isExpired && secondsLeft <= EXPIRY_WARNING_THRESHOLD_SECONDS;
+
+  // ── Wrong-repo PR URL detection ───────────────────────────────────────────
+  const prRepo = prLink.trim() ? extractGitHubRepo(prLink) : null;
+  const isWrongRepo =
+    prRepo !== null && prRepo.toLowerCase() !== bounty.repo.toLowerCase();
+
+  // ── Focus management ──────────────────────────────────────────────────────
   const dialogRef = useRef<HTMLDialogElement>(null);
   const firstInputRef = useRef<HTMLInputElement>(null);
+  const expiryWarningRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     dialogRef.current?.showModal();
     firstInputRef.current?.focus();
   }, []);
 
+  // When the reservation has just expired, move focus to the expiry banner so
+  // screen-reader users are immediately informed without polling the live
+  // region.
+  const prevExpiredRef = useRef(false);
+  useEffect(() => {
+    if (isExpired && !prevExpiredRef.current && expiryWarningRef.current) {
+      expiryWarningRef.current.focus();
+    }
+    prevExpiredRef.current = isExpired;
+  }, [isExpired]);
+
   // Close on backdrop click
   function handleDialogClick(e: React.MouseEvent<HTMLDialogElement>) {
     if (e.target === dialogRef.current) onClose();
   }
 
-  // Close on Escape
+  // Close on native cancel (Escape via browser)
   function handleCancel(e: React.SyntheticEvent) {
     e.preventDefault();
     onClose();
@@ -165,6 +249,11 @@ export default function SubmissionChecklistModal({
     });
   }
 
+  // Descriptive subtitle for screen readers: identifies the bounty, contributor,
+  // and submission repo so AT users always know what they are acting on.
+  const modalDescriptionId = "submission-modal-description";
+  const countdownLabelId = "submission-modal-countdown";
+
   return (
     <dialog
       ref={dialogRef}
@@ -173,8 +262,45 @@ export default function SubmissionChecklistModal({
       onCancel={handleCancel}
       onKeyDown={handleDialogKeyDown}
       aria-labelledby="modal-title"
+      aria-describedby={modalDescriptionId}
       aria-modal="true"
     >
+      {/* Screen-reader-only context summary */}
+      <p id={modalDescriptionId} className="sr-only">
+        {`Submitting work for bounty "${bounty.title}" (issue #${bounty.issueNumber} in ${bounty.repo}). `}
+        {contributor.trim()
+          ? `Contributor address: ${contributor.trim()}. `
+          : "Contributor address not yet entered. "}
+        {prLink.trim() && validateUrl(prLink) === null
+          ? `Submitted PR or demo: ${prLink.trim()}.`
+          : "PR or demo URL not yet entered."}
+      </p>
+
+      {/* Polite live region for in-flight announcements */}
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+        data-testid="submission-live-region"
+      >
+        {isWrongRepo
+          ? `Warning: the PR URL you entered points to ${prRepo}, but this bounty belongs to ${bounty.repo}.`
+          : null}
+        {isExpiryImminent && !isWrongRepo
+          ? `Warning: your reservation expires in ${formatCountdown(secondsLeft)}.`
+          : null}
+      </div>
+
+      {/* Assertive live region for critical deadline expiry */}
+      <div
+        aria-live="assertive"
+        aria-atomic="true"
+        className="sr-only"
+        data-testid="submission-assertive-region"
+      >
+        {isExpired ? "Your reservation has expired. You can no longer submit." : null}
+      </div>
+
       <div className="submission-modal__inner">
         <div className="submission-modal__header">
           <div>
@@ -183,10 +309,99 @@ export default function SubmissionChecklistModal({
           </div>
         </div>
 
+        {/* Bounty identity summary — visible to all users */}
+        <dl className="submission-modal__identity" aria-label="Bounty details">
+          <div>
+            <dt className="meta-label">Bounty</dt>
+            <dd>
+              <a
+                href={`https://github.com/${bounty.repo}/issues/${bounty.issueNumber}`}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`View issue #${bounty.issueNumber} in ${bounty.repo} on GitHub`}
+              >
+                {bounty.repo} #{bounty.issueNumber}
+              </a>
+            </dd>
+          </div>
+          <div>
+            <dt className="meta-label">Title</dt>
+            <dd>{bounty.title}</dd>
+          </div>
+          {bounty.contributor && (
+            <div>
+              <dt className="meta-label">Contributor</dt>
+              <dd>
+                <code className="address-code">{bounty.contributor}</code>
+              </dd>
+            </div>
+          )}
+          {bounty.deadlineAt && bounty.status === "reserved" && (
+            <div>
+              <dt className="meta-label" id={countdownLabelId}>
+                Reservation expires
+              </dt>
+              <dd aria-labelledby={countdownLabelId}>
+                <span
+                  aria-label={
+                    isExpired
+                      ? "Reservation has expired"
+                      : `${formatCountdown(secondsLeft)} remaining`
+                  }
+                  className={
+                    isExpired
+                      ? "countdown countdown--expired"
+                      : isExpiryImminent
+                        ? "countdown countdown--warning"
+                        : "countdown"
+                  }
+                >
+                  <Clock size={14} aria-hidden="true" />
+                  {isExpired ? "Expired" : formatCountdown(secondsLeft)}
+                </span>
+              </dd>
+            </div>
+          )}
+        </dl>
+
         <p className="submission-modal__intro">
           Review the checklist below before submitting{" "}
           <strong>{bounty.title}</strong>. Required fields are marked with *.
         </p>
+
+        {/* Reservation-expired banner — receives focus when expiry triggers */}
+        {isExpired && (
+          <div
+            ref={expiryWarningRef}
+            className="error-banner reservation-expired-banner"
+            role="alert"
+            tabIndex={-1}
+            data-testid="reservation-expired-banner"
+            aria-label="Reservation expired — submission is no longer possible"
+          >
+            <AlertTriangle size={18} aria-hidden="true" />
+            <span>
+              Your reservation has expired. You can no longer submit work for this bounty.
+              Please close this form and re-reserve the bounty if it is still available.
+            </span>
+          </div>
+        )}
+
+        {/* Expiry-imminent warning (non-blocking) */}
+        {isExpiryImminent && !isExpired && (
+          <div
+            className="warn-banner reservation-expiring-banner"
+            role="status"
+            data-testid="reservation-expiring-banner"
+            aria-label={`Reservation expires soon — ${formatCountdown(secondsLeft)} remaining`}
+          >
+            <Clock size={16} aria-hidden="true" />
+            <span>
+              Your reservation expires in{" "}
+              <strong>{formatCountdown(secondsLeft)}</strong>. Submit before it runs out.
+            </span>
+          </div>
+        )}
 
         {error && <div className="error-banner" role="alert">{error}</div>}
 
@@ -203,12 +418,16 @@ export default function SubmissionChecklistModal({
               placeholder="G... (56 chars)"
               autoComplete="off"
               aria-invalid={Boolean(contributorError)}
-              aria-describedby={contributorError ? "contributor-error" : undefined}
-              disabled={submitting}
+              aria-describedby={contributorError ? "contributor-error" : "contributor-hint"}
+              disabled={submitting || isExpired}
             />
-            <small className="field-hint">Your Stellar public key (starts with 'G', 56 characters)</small>
+            <small className="field-hint" id="contributor-hint">
+              Your Stellar public key (starts with 'G', 56 characters)
+            </small>
             {contributorError && (
-              <small className="field-error" id="contributor-error">{contributorError}</small>
+              <small className="field-error" id="contributor-error" role="alert">
+                {contributorError}
+              </small>
             )}
           </label>
 
@@ -221,13 +440,41 @@ export default function SubmissionChecklistModal({
               onChange={(e) => setPrLink(e.target.value)}
               onBlur={() => setTouched((t) => ({ ...t, prLink: true }))}
               placeholder="https://github.com/owner/repo/pull/123"
-              aria-invalid={Boolean(prLinkError)}
-              aria-describedby={prLinkError ? "prlink-error" : undefined}
-              disabled={submitting}
+              aria-invalid={Boolean(prLinkError) || isWrongRepo}
+              aria-describedby={
+                [
+                  prLinkError ? "prlink-error" : null,
+                  isWrongRepo ? "prlink-repo-warning" : null,
+                  "prlink-hint",
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
+              disabled={submitting || isExpired}
             />
-            <small className="field-hint">Link to your PR, branch, or live demo</small>
+            <small className="field-hint" id="prlink-hint">
+              Link to your PR, branch, or live demo
+            </small>
             {prLinkError && (
-              <small className="field-error" id="prlink-error">{prLinkError}</small>
+              <small className="field-error" id="prlink-error" role="alert">
+                {prLinkError}
+              </small>
+            )}
+            {/* Wrong-repo warning rendered under the PR URL field */}
+            {isWrongRepo && (
+              <small
+                className="field-warn"
+                id="prlink-repo-warning"
+                role="alert"
+                data-testid="wrong-repo-warning"
+              >
+                <AlertTriangle size={12} aria-hidden="true" />
+                {` This PR is in `}
+                <strong>{prRepo}</strong>
+                {`, but the bounty is in `}
+                <strong>{bounty.repo}</strong>
+                {`. Check you have linked the correct repository.`}
+              </small>
             )}
           </label>
 
@@ -243,7 +490,7 @@ export default function SubmissionChecklistModal({
                 onChange={(value) =>
                   setChecklist((prev) => ({ ...prev, [item.id]: value }))
                 }
-                disabled={submitting}
+                disabled={submitting || isExpired}
                 label={item.label}
                 hint={item.id === "check-linked" ? `Issue #${bounty.issueNumber} in ${bounty.repo}` : item.hint}
               />
@@ -264,7 +511,7 @@ export default function SubmissionChecklistModal({
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Anything the maintainer should know about your approach, trade-offs, or follow-up work..."
               rows={3}
-              disabled={submitting}
+              disabled={submitting || isExpired}
             />
           </label>
 
@@ -280,8 +527,8 @@ export default function SubmissionChecklistModal({
             <button
               type="submit"
               className="primary-button"
-              disabled={submitting || !isValid}
-              aria-disabled={submitting || !isValid}
+              disabled={submitting || !isValid || isExpired}
+              aria-disabled={submitting || !isValid || isExpired}
             >
               {submitting ? "Submitting..." : "Submit work"}
             </button>
@@ -328,6 +575,7 @@ function ChecklistItem({
         onClick={() => onChange(!checked)}
         disabled={disabled}
         aria-label={label}
+        aria-describedby={`${id}-hint`}
       >
         {checked ? <CheckSquare size={18} /> : <Square size={18} />}
       </button>
@@ -335,7 +583,7 @@ function ChecklistItem({
         <label htmlFor={id} className={checked ? "checklist-item__label--done" : ""}>
           {label}
         </label>
-        <small className="field-hint">{hint}</small>
+        <small className="field-hint" id={`${id}-hint`}>{hint}</small>
       </div>
     </div>
   );

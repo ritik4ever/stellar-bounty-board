@@ -1865,6 +1865,97 @@ select {
   }
 }
 
+/* ── Submission modal — bounty identity block ───────────────────────────── */
+.submission-modal__identity {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-strong);
+}
+
+.submission-modal__identity > div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.submission-modal__identity dt.meta-label {
+  flex-shrink: 0;
+  min-width: 80px;
+}
+
+.submission-modal__identity dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+  word-break: break-all;
+}
+
+/* ── field-warn — advisory, non-blocking validation message ─────────────── */
+.field-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  color: #7a5a0a;
+  line-height: 1.4;
+}
+
+[data-theme='dark'] .field-warn {
+  color: #f4c063;
+}
+
+/* ── warn-banner — non-critical status notice ───────────────────────────── */
+.warn-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: rgba(217, 128, 46, 0.1);
+  border: 1px solid rgba(217, 128, 46, 0.3);
+  color: #7a5a0a;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+[data-theme='dark'] .warn-banner {
+  background: rgba(244, 162, 74, 0.12);
+  border-color: rgba(244, 162, 74, 0.3);
+  color: #f4a24a;
+}
+
+/* ── Countdown display ──────────────────────────────────────────────────── */
+.countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.countdown--warning {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.countdown--expired {
+  color: var(--rose);
+  font-weight: 600;
+}
+
+/* address in identity block */
+.address-code {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
 /* ---- Disconnect confirmation modal ---- */
 
 .disconnect-modal {
