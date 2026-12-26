@@ -76,10 +76,5 @@ function MyComponent() {
 }
 ```
 
-## Bounty Board Filter Accessibility
 
-The bounty board filter region (`role="region"`, `aria-label="Bounty board filters"`) is keyboard and screen-reader accessible:
-
-- **Control names & focus order**: Search input (`Search bounties`, with `/` shortcut and inline `Clear search` button), status filter buttons (`role="group"`, `aria-pressed`), sort selector (`Sort bounties`), reward range inputs, and `Reset filters` (which clears active filters and returns focus to the search input).
-- **Live status announcements**: A polite live region (`role="status"`, `aria-live="polite"`) announces the visible bounty count, active status, sort order, search query, empty search results, reaching the final page of a filtered list, and when an older/stale response returns after filters have changed (without overwriting newer results).
 
