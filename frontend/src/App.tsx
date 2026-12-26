@@ -460,7 +460,7 @@ function App() {
       return;
     }
     try {
-      await reserveBounty(bounty.id, contributor.trim());
+      await reserveBounty(bounty.id, contributor.trim(), bounty.version);
       await refresh();
       toast.success('Bounty reserved successfully!');
     } catch (err) {

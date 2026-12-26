@@ -77,4 +77,35 @@ describe('BountyDetailPage', () => {
     await user.click(retryBtn);
     expect(handleRetry).toHaveBeenCalledTimes(1);
   });
+
+  it('displays owner, current version, reservation status, and accepted values beside the reserve action', () => {
+    render(<BountyDetailPage bounty={mockBounty} />);
+
+    expect(screen.getByTestId('reservation-state-info')).toBeInTheDocument();
+    expect(screen.getByTestId('reservation-status')).toHaveTextContent('Reservation status: Open');
+    expect(screen.getByTestId('reservation-owner')).toHaveTextContent('Owner: Unassigned');
+    expect(screen.getByTestId('reservation-version')).toHaveTextContent('Version: v1');
+    expect(screen.getByTestId('reservation-accepted-values')).toHaveTextContent(
+      /expectedVersion v1/i
+    );
+  });
+
+  it('shows reserved owner and incremented version once a contributor claims the bounty', () => {
+    const reservedBounty: Bounty = {
+      ...mockBounty,
+      status: 'reserved',
+      contributor: 'GCONTRIBUTOR1234567890',
+      version: 2,
+    };
+
+    render(<BountyDetailPage bounty={reservedBounty} />);
+
+    expect(screen.getByTestId('reservation-status')).toHaveTextContent(
+      'Reservation status: Reserved'
+    );
+    expect(screen.getByTestId('reservation-owner')).toHaveTextContent(
+      'Owner: GCONTRIBUTOR1234567890'
+    );
+    expect(screen.getByTestId('reservation-version')).toHaveTextContent('Version: v2');
+  });
 });

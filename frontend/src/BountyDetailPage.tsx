@@ -18,6 +18,7 @@ import { extendDeadline } from './api';
 import { findSimilarBounties, type BountyRecommendation } from './recommendations';
 import { useI18n } from './i18n/I18nContext';
 import DisputePanel from './DisputePanel';
+import ReservationStateInfo from './components/ReservationStateInfo';
 
 type BountyAction = 'reserve' | 'submit' | 'release' | 'refund';
 
@@ -614,6 +615,7 @@ export default function BountyDetailPage({
               {(actionCopy[bounty.status] ?? []).map((action) =>
                 renderActionButton(bounty, action)
               )}
+              <ReservationStateInfo bounty={bounty} />
             </div>
 
             {!['released', 'refunded'].includes(bounty.status) && (
