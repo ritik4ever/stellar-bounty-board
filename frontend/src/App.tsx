@@ -164,6 +164,8 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingActionBountyIds, setPendingActionBountyIds] = useState<Record<string, boolean>>({});
+  const pendingActionRef = useRef<Set<string>>(new Set());
   const [showShortcutsOverlay, setShowShortcutsOverlay] = useState(false);
   const [isFormDirty, setIsFormDirty] = useState(false);
   const [viewMode, setViewMode] = useState<'browse' | 'maintainer'>('browse');
@@ -515,11 +517,14 @@ function App() {
 
     // Require Freighter connection for maintainer actions
     if (!freighter.isConnected || !freighter.publicKey) {
-      toast.error('Please connect your Freighter wallet first to sign the release action.');
+      toast.error(`Please connect your Freighter wallet first to sign the ${action} action.`);
       return;
     }
     if (!freighter.isOnCorrectNetwork) {
       toast.error('Please switch to the correct Stellar network in Freighter.');
+      return;
+    }
+    if (pendingActionRef.current.has(bounty.id)) {
       return;
     }
 
@@ -528,7 +533,7 @@ function App() {
     const payload = {
       maintainer: freighter.publicKey,
       ...(transactionHash ? { transactionHash } : {}),
-      action: 'release' as const,
+      action,
       bountyId: bounty.id,
       timestamp,
     };
@@ -726,6 +731,7 @@ function App() {
         aria-busy={isThisPending || undefined}
         disabled={isPending}
         data-testid={`action-button-${action.action}`}
+        disabled={Boolean(pendingActionBountyIds[bounty.id])}
         onClick={onClick}
       >
         {isThisPending ? `${action.label}…` : action.label}
