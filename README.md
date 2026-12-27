@@ -352,13 +352,15 @@ Routes:
     ```json
     {
       "data": {
-        "id": 1,
+        "id": "BNT-123",
         "status": "released",
-        "maintainer": "G...",
-        "releasedAt": "2026-09-27T15:35:00.000Z"
+        "contributor": "G...",
+        "releasedTxHash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "releasedAt": 1800000000
       }
     }
     ```
+  - The endpoint records the release status and optional transaction hash; it does not broadcast a payment. A retry with the same `Idempotency-Key` replays the original response. If the first response times out, retry with that same key; a retry with a new key (or no key) is rejected with `400` once the release is committed, without adding another release event.
   - **Error Responses**:
     - `400 Bad Request` — invalid request payload (`INVALID_BODY`).
     - `401 Unauthorized` — missing or invalid Stellar signature headers.
