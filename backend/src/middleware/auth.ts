@@ -224,6 +224,98 @@ class NonceCache {
 
 const nonceCache = new NonceCache();
 
+interface VerifiedBountyAction {
+  publicKeyHeader: string;
+  bountyId: string;
+}
+
+/**
+ * Verifies common Stellar-signed bounty action headers, envelope fields
+ * (`action`, `bountyId`, `timestamp`), replay protection, and signature.
+ *
+ * Returns the verified signer public key and bounty ID, or `undefined` if a
+ * response has already been sent.
+ */
+function verifyBountyActionEnvelope(
+  req: Request,
+  res: Parameters<RequestHandler>[1],
+  expectedAction?: string
+): VerifiedBountyAction | undefined {
+  const signatureHeader = normalizeHeaderValue(req.header(HEADER_SIGNATURE));
+  const publicKeyHeader = normalizeHeaderValue(req.header(HEADER_PUBLIC_KEY));
+
+  if (!signatureHeader) {
+    res.status(401).json({ error: `Missing ${HEADER_SIGNATURE} header.` });
+    return undefined;
+  }
+
+  if (!publicKeyHeader) {
+    res.status(401).json({ error: `Missing ${HEADER_PUBLIC_KEY} header.` });
+    return undefined;
+  }
+
+  const { action, bountyId, timestamp } = req.body ?? {};
+
+  if (!action || typeof action !== 'string') {
+    res.status(401).json({ error: 'Invalid or missing action in request body.' });
+    return undefined;
+  }
+
+  if (expectedAction && action !== expectedAction) {
+    res.status(401).json({ error: `Invalid action in request body; expected "${expectedAction}".` });
+    return undefined;
+  }
+
+  if (!bountyId || typeof bountyId !== 'string') {
+    res.status(401).json({ error: 'Invalid or missing bountyId in request body.' });
+    return undefined;
+  }
+
+  if (bountyId !== req.params.id) {
+    res.status(401).json({ error: 'Request bountyId does not match the request path.' });
+    return undefined;
+  }
+
+  if (typeof timestamp !== 'number') {
+    res.status(401).json({ error: 'Invalid or missing timestamp in request body.' });
+    return undefined;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (Math.abs(now - timestamp) > 60) {
+    res.status(401).json({ error: 'Signature timestamp has expired or is invalid.' });
+    return undefined;
+  }
+
+  nonceCache.cleanup();
+  if (nonceCache.has(signatureHeader)) {
+    res.status(401).json({ error: 'Replay attack detected: signature already processed.' });
+    return undefined;
+  }
+
+  const payload = getRequestPayload(req);
+  if (!verifyStellarSignature(publicKeyHeader, payload, signatureHeader)) {
+    res.status(401).json({ error: 'Invalid Stellar signature.' });
+    return undefined;
+  }
+
+  nonceCache.add(signatureHeader, 60 * 1000);
+
+  // Attach the authenticated signer's public key for audit logging downstream
+  req.signerPublicKey = publicKeyHeader;
+
+  return { publicKeyHeader, bountyId };
+}
+
+function findStoredBounty(bountyId: string) {
+  try {
+    const records = listBounties();
+    return records.find((b) => b.id === bountyId);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Authenticates maintainer actions on an existing bounty (routes with an
  * `:id` param, such as release and refund) using a Stellar / Freighter signature.
@@ -292,75 +384,90 @@ export function createStellarSignatureAuthMiddleware(): RequestHandler {
       return;
     }
 
-    const { action, bountyId, timestamp } = req.body ?? {};
-
-    if (!action || typeof action !== 'string') {
-      res.status(401).json({ error: 'Invalid or missing action in request body.' });
+    const verified = verifyBountyActionEnvelope(req, res);
+    if (!verified) {
       return;
     }
-
-    if (!bountyId || typeof bountyId !== 'string') {
-      res.status(401).json({ error: 'Invalid or missing bountyId in request body.' });
-      return;
-    }
-
-    if (bountyId !== req.params.id) {
-      res.status(401).json({ error: 'Request bountyId does not match the request path.' });
-      return;
-    }
-
-    if (typeof timestamp !== 'number') {
-      res.status(401).json({ error: 'Invalid or missing timestamp in request body.' });
-      return;
-    }
-
-    const now = Math.floor(Date.now() / 1000);
-    if (Math.abs(now - timestamp) > 60) {
-      res.status(401).json({ error: 'Signature timestamp has expired or is invalid.' });
-      return;
-    }
-
-    nonceCache.cleanup();
-    if (nonceCache.has(signatureHeader)) {
-      res.status(401).json({ error: 'Replay attack detected: signature already processed.' });
-      return;
-    }
-
-    const payload = getRequestPayload(req);
-    if (!verifyStellarSignature(publicKeyHeader, payload, signatureHeader)) {
-      res.status(401).json({ error: 'Invalid Stellar signature.' });
-      return;
-    }
-
-    nonceCache.add(signatureHeader, 60 * 1000);
-
-    // Attach the authenticated signer's public key for audit logging downstream
-    req.signerPublicKey = publicKeyHeader;
 
     const maintainer = typeof req.body?.maintainer === 'string' ? req.body.maintainer : undefined;
-    if (maintainer && maintainer !== publicKeyHeader) {
+    if (maintainer && maintainer !== verified.publicKeyHeader) {
       res.status(401).json({ error: 'Request maintainer does not match signer public key.' });
       return;
     }
 
     // Match caller's proven address against the bounty's stored maintainer
-    const targetBountyId = req.params?.id || bountyId;
+    const paramId = Array.isArray(req.params?.id) ? req.params.id[0] : req.params?.id;
+    const targetBountyId = paramId || verified.bountyId;
     if (targetBountyId) {
-      try {
-        const records = listBounties();
-        const storedBounty = records.find((b) => b.id === targetBountyId);
-        if (
-          storedBounty &&
-          storedBounty.maintainer &&
-          storedBounty.maintainer !== publicKeyHeader
-        ) {
+      const storedBounty = findStoredBounty(targetBountyId);
+      if (
+        storedBounty &&
+        storedBounty.maintainer &&
+        storedBounty.maintainer !== verified.publicKeyHeader
+      ) {
+        res
+          .status(403)
+          .json({ error: 'Signer public key does not match stored bounty maintainer.' });
+        return;
+      }
+    }
+
+    next();
+  };
+}
+
+/**
+ * Authenticates contributor actions on an existing bounty (such as raising a
+ * dispute on `POST /api/bounties/:id/dispute`) using a Stellar / Freighter signature.
+ *
+ * Unlike {@link createStellarSignatureAuthMiddleware}, the signer is NOT
+ * checked against `MAINTAINER_PUBLIC_KEYS` and must match the bounty's stored
+ * `contributor` (and `body.contributor` when provided) rather than `maintainer`.
+ * If `body.repo` is provided, it must also match `storedBounty.repo`.
+ *
+ * Skipped when `NODE_ENV === "test"` unless `STELLAR_AUTH_ENFORCED === "true"`.
+ *
+ * @param expectedAction - Optional action string required in `body.action`.
+ * @returns A synchronous Express middleware.
+ */
+export function createContributorSignatureAuthMiddleware(expectedAction?: string): RequestHandler {
+  return (req, res, next) => {
+    if (process.env.NODE_ENV === 'test' && process.env.STELLAR_AUTH_ENFORCED !== 'true') {
+      next();
+      return;
+    }
+
+    const verified = verifyBountyActionEnvelope(req, res, expectedAction);
+    if (!verified) {
+      return;
+    }
+
+    const contributor =
+      typeof req.body?.contributor === 'string' ? req.body.contributor.trim() : undefined;
+    if (contributor && contributor !== verified.publicKeyHeader) {
+      res.status(401).json({ error: 'Request contributor does not match signer public key.' });
+      return;
+    }
+
+    const paramId = Array.isArray(req.params?.id) ? req.params.id[0] : req.params?.id;
+    const targetBountyId = paramId || verified.bountyId;
+    if (targetBountyId) {
+      const storedBounty = findStoredBounty(targetBountyId);
+      if (storedBounty) {
+        if (!storedBounty.contributor || storedBounty.contributor !== verified.publicKeyHeader) {
           res
             .status(403)
-            .json({ error: 'Signer public key does not match stored bounty maintainer.' });
+            .json({ error: 'Signer public key does not match stored bounty contributor.' });
           return;
         }
-      } catch {
-        // Fallback gracefully if store lookup is not available
+
+        const repo = typeof req.body?.repo === 'string' ? req.body.repo.trim() : undefined;
+        if (repo && repo.toLowerCase() !== storedBounty.repo.trim().toLowerCase()) {
+          res
+            .status(403)
+            .json({ error: 'Request repository does not match stored bounty repository.' });
+          return;
+        }
       }
     }
 
